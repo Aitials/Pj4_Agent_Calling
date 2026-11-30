@@ -136,6 +136,8 @@ async def run_channel(name: str) -> None:
 
     if channel.name == "dingtalk":
         from app.cards import aicc_task_cards_dingtalk as card_module
+    elif channel.name == "wecom":
+        from app.cards import aicc_task_cards_wecom as card_module
     else:
         from app.cards import aicc_task_cards as card_module
     configure_cards(card_module)

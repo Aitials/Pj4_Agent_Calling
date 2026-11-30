@@ -39,6 +39,13 @@ SYSTEM_PROMPT = (
     "如果工具提示客户不存在或数据库未就绪，如实告知用户对应原因。"
 )
 
+# 企微渠道暂不支持创建任务：只追加提示词，工具本身不注册
+WECOM_PROMPT_SUFFIX = (
+    "当前渠道暂不支持创建外呼任务：用户要求创建/新建任务时，不要调用任何创建工具，"
+    "直接说明企业微信暂不支持创建任务，请改用飞书或钉钉办理；"
+    "查询、启动、暂停任务仍可正常发卡片。"
+)
+
 # 上下文裁剪：只把最近 N 轮送给模型，再用 token 上限兜底，防止单轮超长
 HISTORY_MAX_ROUNDS = max(1, int(get_env("HISTORY_MAX_ROUNDS", "10").strip() or 10))
 HISTORY_MAX_TOKENS = max(500, int(get_env("HISTORY_MAX_TOKENS", "6000").strip() or 6000))
@@ -151,7 +158,8 @@ class BaseAgent:
         self.agent = create_agent(
             self.llm,
             tools=self.tools,
-            system_prompt=SYSTEM_PROMPT,
+            system_prompt=SYSTEM_PROMPT
+            + (WECOM_PROMPT_SUFFIX if self.channel == "wecom" else ""),
             middleware=[_TrimHistoryMiddleware()],
             checkpointer=checkpointer,
         )

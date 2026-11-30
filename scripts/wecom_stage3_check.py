@@ -11,6 +11,7 @@
     python scripts/wecom_stage3_check.py --listen
 
 注意：同一个 BotID 只允许一条长连接，--listen 前请先停掉 run_wecom.py。
+未配置自建应用凭证时，--userid 只验证降级路径（原样返回、不发起 HTTP），返回 0。
 
 记忆隔离的验证（手工执行）：
     select thread_id, count(*) from memory.checkpoints group by 1 order by 2 desc;
@@ -52,10 +53,15 @@ def _token_check() -> int:
 
 def _userid_check(raw: str) -> int:
     if not wecom_api.is_identity_configured():
-        print(
-            "未配置自建应用凭证：转换会直接降级为原始 ID，属预期行为",
-            file=sys.stderr,
-        )
+        # 无凭证方案：不发起任何 HTTP，只确认降级路径原样返回
+        resolved = wecom_api.resolve_userid(raw)
+        print("SKIP 未配置自建应用凭证，按降级路径处理（不做真实转换）")
+        print(f"resolve_userid({raw}) = {resolved}")
+        if resolved != raw:
+            print("FAIL 降级路径应原样返回原始 ID", file=sys.stderr)
+            return 1
+        print("PASS 降级路径返回原始 ID；补齐 CORP_ID / 应用 Secret 后可用同一命令复测")
+        return 0
 
     mapping = wecom_api.openuserid_to_userid([raw])
     if mapping is None:

@@ -47,10 +47,13 @@ DINGTALK_TOOLS = (
     create_dingtalk_todo,
 )
 
-# 企微暂未接入卡片流程，只保留通用查询
+# 企微：状态查询 + 启动 + 暂停（创建任务暂不支持，不注册该工具）
 WECOM_TOOLS = (
     query_customer_profile,
     query_aicc_dashboard,
+    query_aicc_task_status,
+    open_start_task_form,
+    open_pause_task_form,
 )
 
 

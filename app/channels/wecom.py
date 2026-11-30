@@ -1,29 +1,37 @@
-"""企业微信智能机器人通道（当前阶段：文本对话 + 流式输出 + 身份解析）。
+"""企业微信智能机器人通道（文本对话 + 流式输出 + 身份解析 + 任务卡片）。
 
 长连接模式下，收到 aibot_msg_callback 后用同一帧的 req_id 回复；
 流式回复通过同一个 stream_id 反复推送，最后以 finish=True 收尾。
 发送人 ID 先经 wecom_api.resolve_userid 解析成明文 userid，
 会话标识（thread_id）直接取解析结果，按工号隔离记忆。
-飞书通道保持独立，两者互不影响。
+
+卡片能力（阶段 4A）：收 template_card_event 后 5 秒内把原卡更新成
+同类型「已收到」卡，再把动作交给 flow；创建任务暂不支持。
+飞书 / 钉钉通道保持独立，互不影响。
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from typing import AsyncIterator
 
 from aibot import WSClient, generate_req_id
 
+from app.channels import reset_current_message, set_current_message
 from app.channels.base import Channel, IncomingMessage, MessageHandler
 from app.clients import wecom_api
+from app.core import forms
 
 log = logging.getLogger("wecom")
 
 STREAM_INTERVAL_SECONDS = 0.6
 MAX_SEEN_IDS = 500
 _SEEN_TTL_SECONDS = 600.0
+# 卡片回调的 5 秒窗口，留 1 秒余量
+CARD_ACK_TIMEOUT = 4.0
 
 
 def _frame_body(frame: dict) -> dict:
@@ -34,22 +42,132 @@ def _frame_body(frame: dict) -> dict:
 def _sender_userid(body: dict) -> str:
     sender = body.get("from")
     if isinstance(sender, dict):
-        return str(sender.get("userid") or sender.get("user_id") or "")
+        # 部分场景平台把加密 ID 放在 open_userid 字段，逐个兜底
+        for key in ("userid", "user_id", "open_userid"):
+            value = str(sender.get(key) or "").strip()
+            if value:
+                return value
     return ""
+
+
+# 卡片按钮/提交键格式：action|token|extra；只放行本期真正用到的动作
+_ALLOWED_CARD_ACTIONS = frozenset({
+    "task_status_query",
+    "task_status_pick",
+    "task_status_page",
+    "task_status_filter",
+    "task_status_back",
+    "task_status_refresh",
+    "task_start_step1",
+    "task_start_confirm",
+    "task_pause_step1",
+    "task_pause_confirm",
+    "task_form_refresh",
+    "task_form_cancel",
+})
+ACK_ACTION = "ack_noop"
+
+
+def _card_payload(frame: dict) -> dict:
+    """卡片事件数据在 body.event.template_card_event（真机确认）。"""
+    event = _frame_body(frame).get("event")
+    if not isinstance(event, dict):
+        return {}
+    inner = event.get("template_card_event")
+    return inner if isinstance(inner, dict) else event
+
+
+def _selected_items(payload: dict) -> dict[str, list[str]]:
+    """selected_items.selected_item[].option_ids.option_id → {问题: [选项]}。"""
+    selected = payload.get("selected_items")
+    if not isinstance(selected, dict):
+        return {}
+    rows = selected.get("selected_item")
+    if isinstance(rows, dict):
+        rows = [rows]
+    result: dict[str, list[str]] = {}
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        key = str(row.get("question_key") or "").strip()
+        ids = row.get("option_ids")
+        if isinstance(ids, dict):
+            ids = ids.get("option_id")
+        if isinstance(ids, str):
+            ids = [ids]
+        if key:
+            result[key] = [str(item) for item in ids or []]
+    return result
+
+
+def _parse_action_key(event_key: str) -> tuple[str, str, str]:
+    parts = [part.strip() for part in str(event_key or "").split("|")]
+    action = parts[0] if parts else ""
+    token = parts[1] if len(parts) > 1 else ""
+    extra = parts[2] if len(parts) > 2 else ""
+    return action, token, extra
+
+
+def _single(ids: list[str]):
+    """单选组返回标量，多选组保留列表，对齐 flow 的取参方式。"""
+    return ids[0] if len(ids) == 1 else ids
+
+
+def _build_action_payload(
+    action: str, token: str, extra: str, selected: dict[str, list[str]]
+) -> tuple[dict, dict]:
+    """把企微的选择结果翻译成 flow 需要的 (value, form_value)。"""
+    value: dict = {"token": token}
+    form_value: dict = {}
+
+    if action == "task_status_query":
+        for key in ("status_filter", "order_type", "days"):
+            if key in selected:
+                form_value[key] = _single(selected[key])
+    elif action in ("task_start_step1", "task_pause_step1"):
+        if "robot_call_job_id_select" in selected:
+            form_value["robot_call_job_id_select"] = _single(
+                selected["robot_call_job_id_select"]
+            )
+    elif action == "task_status_pick":
+        ids = selected.get("job_pick") or []
+        if ids:
+            value["job_id"] = ids[0]
+    elif action == "task_status_page":
+        value["page"] = extra or "1"
+    elif action == "task_form_refresh":
+        value["kind"] = extra or "start"
+    elif action == "task_status_back":
+        value["to"] = extra or "list"
+
+    return value, form_value
 
 
 class WecomChannel(Channel):
     name = "wecom"
+    # 本期已支持状态查询 / 启动 / 暂停卡片（创建任务暂不支持）
+    supports_cards = True
 
     def __init__(self) -> None:
         self._client: WSClient | None = None
         self._handler: MessageHandler | None = None
         self._seen: dict[str, float] = {}
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._form_handler = None
+        self._tasks: set[asyncio.Task] = set()
+
+    def set_form_handler(self, handler) -> None:
+        """注入卡片动作处理器（router 绑定 flow）。"""
+        self._form_handler = handler
+
+    def _chat_id(self, message: IncomingMessage) -> str:
+        return message.conversation_id or message.user_id
 
     # ------------------------------------------------------------------ 启动
 
     async def start(self, on_message: MessageHandler) -> None:
         self._handler = on_message
+        self._loop = asyncio.get_running_loop()
         client = wecom_api.build_ws_client()
         self._client = client
 
@@ -57,6 +175,7 @@ class WecomChannel(Channel):
         client.on("disconnected", lambda reason: log.warning("企微长连接断开：%s", reason))
         client.on("error", lambda exc: log.error("企微长连接异常：%s", exc))
         client.on("message", self._on_message_frame)
+        client.on("event.template_card_event", self._on_card_event)
 
         await client.connect()
         log.info("企微长连接已启动，等待消息")
@@ -99,7 +218,11 @@ class WecomChannel(Channel):
                 reply_handle=frame,
             )
             if self._handler is not None:
-                await self._handler(message)
+                token = set_current_message(message)
+                try:
+                    await self._handler(message)
+                finally:
+                    reset_current_message(token)
         except Exception:  # noqa: BLE001
             log.exception("处理企微消息失败")
 
@@ -161,6 +284,95 @@ class WecomChannel(Channel):
             oldest = min(self._seen, key=self._seen.get)
             self._seen.pop(oldest, None)
         return False
+
+    # ------------------------------------------------------------------ 卡片回调
+
+    async def _on_card_event(self, frame: dict) -> None:
+        try:
+            body = _frame_body(frame)
+            payload = _card_payload(frame)
+            msgid = str(
+                body.get("msgid") or (frame.get("headers") or {}).get("req_id") or ""
+            )
+            if msgid and self._is_duplicate(f"card:{msgid}"):
+                log.info("重复卡片回调已忽略 msgid=%s", msgid)
+                return
+
+            card_type = str(payload.get("card_type") or "")
+            task_id = str(payload.get("task_id") or "")
+            event_key = str(payload.get("event_key") or "")
+            selected = _selected_items(payload)
+            log.info(
+                "企微卡片回调 card_type=%s task_id=%s event_key=%s selected=%s",
+                card_type or "-",
+                task_id or "-",
+                event_key or "-",
+                json.dumps(selected, ensure_ascii=False),
+            )
+
+            action, token, extra = _parse_action_key(event_key)
+            if not action:
+                log.warning("卡片回调缺少 event_key，已忽略 task_id=%s", task_id)
+                return
+
+            # 1) 5 秒窗口内先回声；失败不影响后续业务
+            if card_type and task_id:
+                ack_desc = "已取消" if action == "task_form_cancel" else "正在处理，请稍候…"
+                await self._ack_card(frame, card_type, task_id, ack_desc)
+
+            if action == ACK_ACTION:
+                return
+            if action not in _ALLOWED_CARD_ACTIONS:
+                log.warning("未放行的卡片动作：%s", action)
+                return
+
+            operator = await self._resolve_user(_sender_userid(body))
+            if not operator:
+                log.warning("卡片回调缺少操作人，已忽略 task_id=%s", task_id)
+                return
+
+            if action == "task_form_cancel":
+                forms.pop_for(token, operator)
+                log.info("任务卡片已取消 token=%s operator=%s", token, operator)
+                return
+            if not token:
+                log.warning("卡片回调缺少 token，已忽略 action=%s", action)
+                return
+
+            value, form_value = _build_action_payload(action, token, extra, selected)
+            handler = self._form_handler
+            if handler is None:
+                log.warning("企微卡片处理器未注入，忽略 action=%s", action)
+                return
+
+            # 2) 业务放后台执行，不占用 5 秒窗口
+            task = asyncio.create_task(
+                handler(action, value, form_value, operator, operator, msgid)
+            )
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+        except Exception:  # noqa: BLE001
+            log.exception("处理企微卡片回调失败")
+
+    async def _ack_card(
+        self, frame: dict, card_type: str, task_id: str, desc: str = "正在处理，请稍候…"
+    ) -> None:
+        """把被点的卡更新成同类型「已收到」，避免 5 秒窗口超时。"""
+        client = self._client
+        if client is None:
+            return
+        from app.cards import aicc_task_cards_wecom as cards
+
+        try:
+            card = cards.build_action_ack(card_type, desc)
+            card["task_id"] = task_id
+            await asyncio.wait_for(
+                client.update_template_card(frame, card), timeout=CARD_ACK_TIMEOUT
+            )
+        except asyncio.TimeoutError:
+            log.warning("企微卡片回声超时（>%.0f 秒），继续处理业务", CARD_ACK_TIMEOUT)
+        except Exception:  # noqa: BLE001
+            log.warning("企微卡片回声失败（不影响业务）", exc_info=True)
 
     # ------------------------------------------------------------------ 回复
 

@@ -3,7 +3,7 @@
 覆盖：
 1. 飞书暴露全部工具；
 2. 钉钉 4.3 只暴露通用查询 + 创建任务卡片；
-3. 企微保持通用查询，不暴露卡片工具；
+3. 企微暴露通用查询 + 状态/启动/暂停卡片，不暴露创建任务；
 4. 任何非飞书渠道都不暴露飞书专属工具；
 5. `configure_cards` 代理能在飞书/Fake 模块之间正确切换。
 
@@ -67,8 +67,14 @@ def test_wecom() -> None:
     tools = tools_for("wecom")
     names = _names(tools)
     _check("企微工具数量正确", len(tools) == len(WECOM_TOOLS))
-    _check("企微不暴露卡片工具", not (names & {"open_create_task_form", "open_start_task_form"}))
+    _check("企微暴露状态查询卡片", "query_aicc_task_status" in names)
+    _check(
+        "企微暴露启动/暂停卡片",
+        {"open_start_task_form", "open_pause_task_form"} <= names,
+    )
+    _check("企微不暴露创建任务", "open_create_task_form" not in names)
     _check("企微不暴露飞书专属工具", not (names & _names(FEISHU_ONLY)))
+    _check("企微不暴露钉钉待办工具", "create_dingtalk_todo" not in names)
 
 
 def test_unknown_channel() -> None:
@@ -204,6 +210,50 @@ def test_router_card_binding() -> None:
     configure_cards(feishu_cards)
 
 
+def test_router_wecom_binding() -> None:
+    """run_channel("wecom") 应绑定企微卡片模块，不落到飞书默认模块。"""
+    import asyncio
+
+    import app.cards.aicc_task_cards_wecom as wecom_cards
+    import app.router as router
+
+    class FakeChannel:
+        name = "wecom"
+
+        def set_form_handler(self, handler) -> None:
+            return None
+
+        async def start(self, on_message) -> None:
+            return None
+
+    async def fake_init_agent(name: str):
+        return None
+
+    async def fake_close_memory() -> None:
+        return None
+
+    async def run() -> None:
+        old_create = router.create_channel
+        old_init = router.init_agent
+        old_close = router.memory.close_memory
+        router.create_channel = lambda name: FakeChannel()
+        router.init_agent = fake_init_agent
+        router.memory.close_memory = fake_close_memory
+        try:
+            await router.run_channel("wecom")
+        finally:
+            router.create_channel = old_create
+            router.init_agent = old_init
+            router.memory.close_memory = old_close
+
+    asyncio.run(run(), loop_factory=asyncio.SelectorEventLoop)
+    _check(
+        "run_channel 绑定企微卡片模块",
+        cards.build_result is wecom_cards.build_result,
+    )
+    configure_cards(feishu_cards)
+
+
 def main() -> int:
     test_feishu()
     test_dingtalk()
@@ -212,6 +262,7 @@ def main() -> int:
     test_cards_binding()
     test_task_tool_gate()
     test_router_card_binding()
+    test_router_wecom_binding()
     print()
     if _failures:
         print(f"失败 {len(_failures)} 项：")
