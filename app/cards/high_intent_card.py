@@ -219,3 +219,98 @@ def _first_item(value: Any) -> str:
                 if item_text:
                     return item_text[:100]
     return text[:100]
+
+
+# ---------------------------------------------------------------------------
+# 企微派单文案：待办描述（纯文本）与应用消息（短）
+# ---------------------------------------------------------------------------
+#
+# 企微的长度限制按 **字节** 计：待办描述 4000 字节（纯中文 ≈1333 字）、
+# 应用消息 markdown 2048 字节。调用方统一用 app.core.textfmt.clip_bytes 截断，
+# 这里只负责把字段拼成纯文本，不复用飞书卡片的 markdown 文案。
+
+def build_wecom_todo_subject(record: dict) -> str:
+    """待办标题：与飞书任务/钉钉待办保持一致，便于跨渠道对照。"""
+    return f"高意向客户跟进｜{_company_or_phone(record)}"[:200]
+
+
+def build_wecom_todo_description(record: dict, notice: dict) -> str:
+    """待办描述第一段：销售跟进必需的字段，纯文本。
+
+    不带 markdown 标记（待办详情不渲染），字段名统一用中文冒号。
+    第二段（AI 分析报告）由 notifier 分析阶段追加，见 build_wecom_analysis_block。
+    """
+    lines = [
+        f"高意向客户跟进｜{_company_or_phone(record)}",
+        f"企业：{_company_or_phone(record)}",
+        f"电话：{record.get('customer_phone') or notice.get('trigger_phone') or '-'}",
+        f"一知意向：{record.get('supplier_level') or '-'}"
+        f"（code {record.get('intent_level_code')}）",
+        f"判定理由：{record.get('analysis_basis') or '-'}",
+        f"客户关注点：{record.get('customer_concern') or '-'}",
+        f"通话：{_format_dt(record.get('call_time'))} · {record.get('duration') or 0}s",
+        f"通话记录：{record.get('record_id') or notice.get('trigger_record_id') or '-'}",
+    ]
+    url = str(record.get("record_url") or "").strip()
+    if url:
+        lines.append(f"录音：{url}")
+    return "\n".join(lines)
+
+
+def build_wecom_analysis_block(plain_brief: str) -> str:
+    """待办描述第二段：AI 分析报告（纯文本，由调用方拼到第一段后面）。"""
+    body = str(plain_brief or "").strip()
+    if not body:
+        return ""
+    return f"【AI 分析报告】\n{body}"
+
+
+def build_wecom_notice_text(record: dict, notice: dict, todo_created: bool = True) -> str:
+    """应用消息文案（派单通知），字段做减法。
+
+    `todo_created=False` 表示待办没建成功，文案要改成"简报随消息下发"，
+    避免让销售去一个不存在的待办里找简报。
+    """
+    tail = (
+        "待办已创建，完整简报见待办描述；如需追问请回机器人会话。"
+        if todo_created
+        else "待办暂未创建，简报要点见下方；如需追问请回机器人会话。"
+    )
+    lines = [
+        f"**高意向客户**：{_company_or_phone(record)}",
+        f"**电话**：{record.get('customer_phone') or notice.get('trigger_phone') or '-'}",
+        f"**一知意向**：{record.get('supplier_level') or '-'}"
+        f"（code {record.get('intent_level_code')}）",
+        f"**判定理由**：{record.get('analysis_basis') or '-'}",
+        f"**客户关注点**：{record.get('customer_concern') or '-'}",
+        "",
+        tail,
+    ]
+    return "\n".join(lines)
+
+
+def build_wecom_analysis_summary(record: dict, analysis: dict, notice: dict) -> str:
+    """降级用：待办不存在时，把 AI 分析压缩成一条应用消息。"""
+    intent = INTENT_LABELS.get(
+        str(analysis.get("intent_level") or "").upper(),
+        str(analysis.get("intent_level") or "-"),
+    )
+    lines = [
+        f"**【AI 分析】** {_company_or_phone(record)}",
+        f"**电话**：{record.get('customer_phone') or notice.get('trigger_phone') or '-'}",
+        f"**意向**：{intent}（一知 {record.get('supplier_level') or '-'}）",
+    ]
+    reason = _clip(analysis.get("reason"), 120)
+    if reason:
+        lines.append(f"**判定理由**：{reason}")
+    quote = _clip(analysis.get("quote"), 100)
+    if quote:
+        lines.append(f"**客户原话**：{quote}")
+    needs = _first_item(analysis.get("customer_needs"))
+    if needs:
+        lines.append(f"**客户需求**：{needs}")
+    next_action = _clip(analysis.get("next_action"), 120)
+    if next_action:
+        lines.append(f"**下一步**：{next_action}")
+    lines.append("（本条为降级摘要，完整简报待补建待办后写入）")
+    return "\n".join(lines)

@@ -27,9 +27,15 @@ from app.cards.high_intent_card import (  # noqa: E402
     build_high_intent_card,
     build_task_description,
     build_task_summary,
+    build_wecom_analysis_block,
+    build_wecom_analysis_summary,
+    build_wecom_notice_text,
+    build_wecom_todo_description,
+    build_wecom_todo_subject,
 )
-from app.clients import dingtalk_api, feishu_api  # noqa: E402
+from app.clients import dingtalk_api, feishu_api, wecom_api, wecom_auth, wecom_todo  # noqa: E402
 from app.core.config import CHANNEL  # noqa: E402
+from app.core.textfmt import clip_bytes  # noqa: E402
 from app.repositories import (  # noqa: E402
     analysis_repo,
     call_record_repo,
@@ -109,7 +115,76 @@ def send_notice(notice: dict, max_retry: int) -> bool:
     channel = str(notice.get("channel") or "feishu").strip().lower()
     if channel == "dingtalk":
         return send_dingtalk_one(notice, max_retry)
+    if channel == "wecom":
+        return send_wecom_one(notice, max_retry)
     return send_one(notice, max_retry)
+
+
+# 应用消息 markdown 上限 2048 字节，留余量
+WECOM_NOTICE_BYTES = 1900
+
+
+def send_wecom_one(notice: dict, max_retry: int) -> bool:
+    """企微派单：建待办（写简报）→ 发应用消息；待办失败只降级，不拦通知。
+
+    与钉钉的差异：钉钉待办失败会导致整条通知失败重试；企微按已确认的
+    「通知必达、待办尽力」，待办失败仍把线索发到人，`error_msg` 留痕待补建。
+    """
+    notice_id = int(notice["id"])
+    record_id = str(notice.get("trigger_record_id") or "")
+    user_id = str(notice.get("assignee_open_id") or "")
+    todo_id = str(notice.get("todo_id") or "")
+    todo_error = ""
+
+    try:
+        if not user_id:
+            raise RuntimeError("企微通知缺少销售工号（assignee_open_id）")
+        record = call_record_repo.get_call_record(record_id)
+        if not record:
+            raise RuntimeError(f"通话记录 {record_id} 不存在")
+
+        view = {
+            **record,
+            "company_name": notice.get("company_name"),
+            "trigger_phone": notice.get("trigger_phone"),
+        }
+
+        if not todo_id:
+            try:
+                if not wecom_auth.ensure_authorized():
+                    raise wecom_auth.WecomAuthError("CLI 未授权且自动重登失败")
+                todo_id = wecom_todo.create(
+                    build_wecom_todo_subject(view),
+                    build_wecom_todo_description(view, notice),
+                    [user_id],
+                )
+            except Exception as exc:  # noqa: BLE001
+                todo_error = f"todo_failed: {exc}"
+                log.warning(
+                    "企微待办创建失败，降级只发通知 notice=%s：%s", notice_id, exc
+                )
+                todo_id = ""
+
+        text = clip_bytes(
+            build_wecom_notice_text(view, notice, todo_created=bool(todo_id)),
+            WECOM_NOTICE_BYTES,
+        )
+        wecom_api.send_app_markdown(user_id, text)
+        dispatch_repo.mark_sent(notice_id, None, None, todo_id=todo_id or None)
+        if todo_error:
+            dispatch_repo.set_notice_error(notice_id, todo_error)
+        log.info(
+            "企微通知已发送 notice=%s record=%s assignee=%s todo=%s",
+            notice_id,
+            record_id,
+            notice.get("assignee_name") or user_id,
+            todo_id or "-",
+        )
+        return True
+    except Exception as exc:  # noqa: BLE001
+        return _mark_failed_with_retry(
+            notice, exc, max_retry, todo_id=todo_id or None
+        )
 
 
 def send_dingtalk_one(notice: dict, max_retry: int) -> bool:
@@ -221,6 +296,8 @@ def send_analysis_one(notice: dict, max_retry: int) -> bool:
     record_id = str(notice.get("trigger_record_id") or "")
     if str(notice.get("channel") or "feishu").strip().lower() == "dingtalk":
         return _send_dingtalk_analysis(notice, max_retry)
+    if str(notice.get("channel") or "feishu").strip().lower() == "wecom":
+        return _send_wecom_analysis(notice, max_retry)
     try:
         record = call_record_repo.get_call_record(record_id)
         if not record:
@@ -354,6 +431,82 @@ def _send_dingtalk_analysis(notice: dict, max_retry: int) -> bool:
         return False
 
 
+def _send_wecom_analysis(notice: dict, max_retry: int) -> bool:
+    """企微分析：有待办就把简报写进描述，没待办就降级发一条摘要消息。
+
+    与钉钉的区别：钉钉把简报写待办简介后不再发消息；企微在待办缺失时
+    必须补一条摘要，否则销售拿不到分析结论。
+    """
+    notice_id = int(notice["id"])
+    record_id = str(notice.get("trigger_record_id") or "")
+    user_id = str(notice.get("assignee_open_id") or "")
+    todo_id = str(notice.get("todo_id") or "").strip()
+
+    if not user_id:
+        _fail_analysis_permanently(
+            notice_id, "企微分析无法写入：缺少销售工号", max_retry
+        )
+        return False
+
+    try:
+        record = call_record_repo.get_call_record(record_id)
+        if not record:
+            raise RuntimeError(f"通话记录 {record_id} 不存在")
+        analysis = analysis_repo.get_current(record_id)
+        if not analysis:
+            raise RuntimeError(f"通话 {record_id} 暂无分析结果")
+
+        view = {
+            **record,
+            "company_name": notice.get("company_name"),
+            "trigger_phone": notice.get("trigger_phone"),
+        }
+        profile = customer_repo.get_profile(str(record.get("credit_code") or ""))
+        plain = brief.build_plain_text(record, analysis, profile)
+
+        if todo_id:
+            block = build_wecom_analysis_block(plain)
+            description = build_wecom_todo_description(view, notice)
+            if block:
+                description = f"{description}\n\n{block}"
+            wecom_todo.update(todo_id, description=description, followers=[user_id])
+            dispatch_repo.mark_analysis_sent(notice_id)
+            dispatch_repo.mark_attachment_skipped(notice_id, "企微以待办描述承载简报")
+            log.info(
+                "企微分析已写入待办 notice=%s record=%s todo=%s 字节=%s",
+                notice_id,
+                record_id,
+                todo_id,
+                len(description.encode("utf-8")),
+            )
+            return True
+
+        text = clip_bytes(
+            build_wecom_analysis_summary(view, analysis, notice), WECOM_NOTICE_BYTES
+        )
+        wecom_api.send_app_markdown(user_id, text)
+        dispatch_repo.mark_analysis_sent(notice_id)
+        dispatch_repo.mark_attachment_skipped(notice_id, "无待办，降级为摘要消息")
+        log.info("企微分析降级为摘要消息 notice=%s record=%s", notice_id, record_id)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        retry_count = int(notice.get("analysis_retry_count") or 0) + 1
+        try:
+            dispatch_repo.mark_analysis_failed(
+                notice_id, str(exc), retry_count, max_retry
+            )
+        except Exception:  # noqa: BLE001
+            log.exception("标记企微分析失败时又失败 notice=%s", notice_id)
+        log.warning(
+            "企微分析写入失败 notice=%s record=%s retry=%s：%s",
+            notice_id,
+            record_id,
+            retry_count,
+            exc,
+        )
+        return False
+
+
 def _fail_analysis_permanently(notice_id: int, reason: str, max_retry: int) -> None:
     """不可重试的分析失败：直接置 FAILED 并告警，避免无意义重试。"""
     try:
@@ -389,6 +542,11 @@ def attach_brief_one(notice: dict, max_retry: int) -> bool:
     record_id = str(notice.get("trigger_record_id") or "")
     if str(notice.get("channel") or "feishu").strip().lower() == "dingtalk":
         dispatch_repo.mark_attachment_skipped(notice_id, "钉钉通道本期不支持附件")
+        return True
+    if str(notice.get("channel") or "feishu").strip().lower() == "wecom":
+        dispatch_repo.mark_attachment_skipped(
+            notice_id, "企微以待办描述承载简报，不上传附件"
+        )
         return True
     task_guid = str(notice.get("feishu_task_guid") or "").strip()
     try:
@@ -455,7 +613,7 @@ def attach_brief_one(notice: dict, max_retry: int) -> bool:
 
 def check_assignees() -> None:
     """启动时打印各渠道可派人数；当前渠道为 0 时显式告警。"""
-    for channel in ("feishu", "dingtalk"):
+    for channel in ("feishu", "dingtalk", "wecom"):
         try:
             count = len(dispatch_repo.list_enabled_assignees(channel))
         except Exception as exc:  # noqa: BLE001

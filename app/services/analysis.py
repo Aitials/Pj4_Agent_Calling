@@ -7,7 +7,7 @@ import logging
 from datetime import datetime, timedelta
 
 from app.agents.customer_agent import run_customer_agent
-from app.clients import dingtalk_api, feishu_api
+from app.clients import dingtalk_api, feishu_api, wecom_api
 from app.core.config import CHANNEL
 from app.repositories import analysis_repo, call_record_repo, dispatch_repo, lead_brief_repo
 from app.services import judge
@@ -126,6 +126,9 @@ def _notify_revoke(notice: dict, record: dict, analysis: dict) -> None:
     try:
         if channel == "dingtalk":
             dingtalk_api.send_bot_message([user_id], text)
+        elif channel == "wecom":
+            # 企微通知走应用消息；用长连接推送会踢掉 run_wecom.py（单实例约束）
+            wecom_api.send_app_markdown(user_id, text)
         else:
             digest = hashlib.sha1(
                 f"revoke-{record.get('record_id')}".encode("utf-8")

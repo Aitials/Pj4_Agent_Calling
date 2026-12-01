@@ -16,6 +16,7 @@ from app.tools.customer_query import query_customer_profile
 from app.tools.dingtalk_todo import create_dingtalk_todo
 from app.tools.feishu_message import find_feishu_member, send_feishu_message
 from app.tools.feishu_task import create_feishu_task
+from app.tools.wecom_todo import create_wecom_todo
 
 ALL_TOOLS = [
     query_customer_profile,
@@ -47,13 +48,14 @@ DINGTALK_TOOLS = (
     create_dingtalk_todo,
 )
 
-# 企微：状态查询 + 启动 + 暂停（创建任务暂不支持，不注册该工具）
+# 企微：状态查询 + 启动 + 暂停 + 建待办（创建外呼任务暂不支持，不注册该工具）
 WECOM_TOOLS = (
     query_customer_profile,
     query_aicc_dashboard,
     query_aicc_task_status,
     open_start_task_form,
     open_pause_task_form,
+    create_wecom_todo,
 )
 
 
@@ -74,6 +76,7 @@ __all__ = [
     "tools_for",
     "create_dingtalk_todo",
     "create_feishu_task",
+    "create_wecom_todo",
     "find_feishu_member",
     "open_create_task_form",
     "open_pause_task_form",

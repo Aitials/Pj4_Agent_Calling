@@ -14,6 +14,9 @@ lark-oapi>=1.7.5
 # ===== 企业微信智能机器人（第二渠道，长连接）=====
 # 官方 SDK（WecomTeam），运行时自动带入 websockets>=12 / aiohttp>=3.9 / pyee>=11 / cryptography>=42 / certifi
 wecom-aibot-python-sdk==1.0.2
+# 企微 CLI 授权自愈：Windows 需要伪终端（ConPTY）；Linux/macOS 用标准库 pty，不装
+pywinpty>=2.0.0; sys_platform == "win32"
+# 企微待办/日程走官方 wecom-cli（Node 侧依赖，不在此列）：npm install -g @wecom/cli
 
 # ===== 钉钉企业内部应用（第三渠道，Stream 模式）=====
 # 官方 Stream SDK：长连接收机器人消息，免公网回调 / 免 AES 加解密

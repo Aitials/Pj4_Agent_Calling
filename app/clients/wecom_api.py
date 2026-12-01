@@ -247,3 +247,89 @@ def mask_secret(value: str, keep: int = 4) -> str:
     if len(text) <= keep * 2:
         return "*" * len(text)
     return f"{text[:keep]}…{text[-keep:]}"
+
+
+# ---------------------------------------------------------------------------
+# 自建应用：应用消息推送（派单通知）
+# ---------------------------------------------------------------------------
+
+# 应用消息 markdown 的官方上限（字节）
+APP_MARKDOWN_LIMIT = 2048
+
+
+def is_app_configured() -> bool:
+    """是否具备发应用消息的条件（需要数字型 AgentID + 应用凭证）。"""
+    return bool(WECHAT_AGENT_ID and WECHAT_AGENT_SECRET) and str(
+        WECHAT_AGENT_ID
+    ).isdigit()
+
+
+def send_app_markdown(userid: str, text: str) -> dict:
+    """用自建应用给指定成员发 markdown 消息，返回 msgid。
+
+    notifier 是独立进程，不能复用机器人长连接（同一 BotID 只允许一条），
+    所以派单通知走应用消息：`/cgi-bin/message/send`。
+    消息落在「应用会话」，不是机器人对话；文案里需提示回机器人会话追问。
+
+    失败一律抛 RuntimeError，交给 notifier 的退避重试；
+    `invaliduser` 非空说明对方不在应用可见范围，重试无意义也要暴露出来。
+    """
+    from app.core.textfmt import clip_bytes
+
+    target = str(userid or "").strip()
+    if not target:
+        raise RuntimeError("企微应用消息缺少接收人 userid")
+    if not is_app_configured():
+        raise RuntimeError(
+            "企微应用消息未配置：需要 WECHAT_AGENT_ID（数字）与 WECHAT_AGENT_SECRET"
+        )
+
+    token = access_token()
+    if not token:
+        raise RuntimeError("企微 access_token 获取失败，无法发送应用消息")
+
+    payload = {
+        "touser": target,
+        "msgtype": "markdown",
+        "agentid": int(WECHAT_AGENT_ID),
+        "markdown": {"content": clip_bytes(text, APP_MARKDOWN_LIMIT - 8)},
+        "enable_duplicate_check": 0,
+    }
+
+    for attempt in range(2):
+        if attempt:
+            token = access_token(force=True)
+            if not token:
+                raise RuntimeError("企微 access_token 刷新失败")
+        try:
+            with _http_client() as client:
+                response = client.post(
+                    "/cgi-bin/message/send",
+                    params={"access_token": token},
+                    json=payload,
+                )
+                data = response.json()
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(f"企微应用消息请求失败：{exc}") from exc
+
+        if not isinstance(data, dict):
+            raise RuntimeError(f"企微应用消息返回非预期格式：{str(data)[:200]}")
+
+        errcode = data.get("errcode")
+        if errcode in (40014, 42001) and attempt == 0:
+            log.info("应用消息 access_token 失效（errcode=%s），刷新后重试", errcode)
+            continue
+        if errcode not in (0, None):
+            raise RuntimeError(
+                f"企微应用消息发送失败：errcode={errcode} errmsg={data.get('errmsg') or ''}"
+            )
+
+        invalid = str(data.get("invaliduser") or "").strip()
+        unlicensed = str(data.get("unlicenseduser") or "").strip()
+        if invalid or unlicensed:
+            raise RuntimeError(
+                f"企微应用消息未送达：invaliduser={invalid or '-'} "
+                f"unlicenseduser={unlicensed or '-'}（检查应用可见范围/账号许可）"
+            )
+        return {"msgid": str(data.get("msgid") or "")}
+    raise RuntimeError("企微应用消息发送失败：token 刷新后仍失败")

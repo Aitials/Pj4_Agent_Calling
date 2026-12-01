@@ -11,8 +11,12 @@ from app.repositories.customer_repo import connect, get_company_name
 
 log = logging.getLogger("dispatch_repo")
 
-# 各渠道在销售名单里的用户 ID 列；飞书沿用 open_id，钉钉用 dingtalk_userid
-_CHANNEL_COLUMNS = {"feishu": "open_id", "dingtalk": "dingtalk_userid"}
+# 各渠道在销售名单里的用户 ID 列；飞书沿用 open_id，钉钉用 dingtalk_userid，企微用 wecom_userid
+_CHANNEL_COLUMNS = {
+    "feishu": "open_id",
+    "dingtalk": "dingtalk_userid",
+    "wecom": "wecom_userid",
+}
 
 
 def _channel_column(channel: str) -> tuple[str, str]:
@@ -38,18 +42,25 @@ def list_enabled_assignees(channel: str = "feishu") -> list[dict]:
         conn.close()
 
 
-def find_sales_by_name(name: str, limit: int = 10) -> list[dict]:
-    """按姓名查销售名单里的钉钉 userId，供 Agent 待办工具使用。"""
+def find_sales_by_name(
+    name: str, limit: int = 10, channel: str = "dingtalk"
+) -> list[dict]:
+    """按姓名查销售名单里的渠道 userId，供 Agent 待办/任务工具使用。
+
+    channel 决定查哪一列：钉钉 dingtalk_userid（默认，保持既有调用不变）、
+    企微 wecom_userid、飞书 open_id。
+    """
     keyword = (name or "").strip()
     if not keyword:
         return []
+    _, column = _channel_column(channel)
     escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     limit = max(1, min(int(limit or 10), 20))
     sql = (
-        "SELECT `dingtalk_userid` AS `user_id`, `name` FROM `sales_assignee` "
-        "WHERE `enabled` = 1 AND `dingtalk_userid` IS NOT NULL "
-        "  AND `dingtalk_userid` <> '' AND `name` LIKE %s "
-        "ORDER BY `sort_order`, `name` LIMIT %s"
+        f"SELECT `{column}` AS `user_id`, `name` FROM `sales_assignee` "
+        f"WHERE `enabled` = 1 AND `{column}` IS NOT NULL "
+        f"  AND `{column}` <> '' AND `name` LIKE %s "
+        f"ORDER BY `sort_order`, `name` LIMIT %s"
     )
     conn = connect()
     try:
@@ -229,6 +240,19 @@ def reclaim_sending(minutes: int = 10) -> int:
 
 def set_task_guid(notice_id: int, task_guid: str) -> None:
     _update("UPDATE `dispatch_notice` SET `feishu_task_guid` = %s WHERE `id` = %s", (task_guid, int(notice_id)))
+
+
+def set_notice_error(notice_id: int, message: str) -> None:
+    """通知已发出后补记降级原因。
+
+    mark_sent 会把 error_msg 置空（表示发送成功），企微「待办没建成但通知发了」
+    这种情况需要单独留痕，否则运维查不到当天为什么没有待办。
+    """
+    _update(
+        "UPDATE `dispatch_notice` SET `error_msg` = %s, `updated_at` = NOW() "
+        "WHERE `id` = %s",
+        (str(message)[:512], int(notice_id)),
+    )
 
 
 def mark_sent(
