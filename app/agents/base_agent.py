@@ -33,6 +33,8 @@ SYSTEM_PROMPT = (
     "数字、寒暄、追问、上下文不完整等含糊输入，一律不要调用这些工具，先用一句话反问确认。"
     "历史对话只用于理解指代和补充参数（例如“那就启动它”中的“它”指哪个任务），"
     "当前这句话决定用户此刻要做的动作；涉及创建/启动等真实操作时必须先发卡片让用户确认。"
+    "用户明确说“启动任务/开始任务/暂停任务/查任务状态”时，必须实际调用对应工具把卡片发出去，"
+    "不要只回一句话；在工具返回成功之前，不要声称卡片已发送。"
     "任务的参数由用户在卡片里填写，你只需要提示用户去填写/确认，"
     "不要声称任务已经创建或启动，也不要自己编造参数。"
     "不要编造客户信息，工具返回的是纯文本，直接转述或复述即可。"
@@ -185,6 +187,14 @@ class BaseAgent:
                 config=_run_config(thread_id),
                 version="v2",
             ):
+                if event["event"] == "on_tool_start":
+                    # 工具是否被调用只有这一层能看到；排查「卡片没发」时靠它定位
+                    log.info(
+                        "工具调用：%s args=%s",
+                        event.get("name"),
+                        (event.get("data") or {}).get("input"),
+                    )
+                    continue
                 if event["event"] != "on_chat_model_stream":
                     continue
                 content = event["data"]["chunk"].content

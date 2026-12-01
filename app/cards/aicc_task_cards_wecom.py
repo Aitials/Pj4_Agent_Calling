@@ -79,7 +79,6 @@ def _button_card(
     desc: str = "",
     text: str = "",
     buttons: list[dict],
-    items: list[dict] | None = None,
 ) -> dict:
     card: dict = {
         "card_type": "button_interaction",
@@ -89,8 +88,6 @@ def _button_card(
     }
     if text:
         card["sub_title_text"] = text
-    if items:
-        card["horizontal_content_list"] = items
     return card
 
 
@@ -336,11 +333,10 @@ _CONFIRM_ACTIONS = {
 def build_task_confirm(*, token: str, kind: str, fields: list[tuple[str, Any]]) -> dict:
     if kind not in _CONFIRM_ACTIONS or kind == "create":
         return _unsupported()
-    items = [
-        {
-            "keyname": str(label),
-            "value": _clip(str(value if value not in (None, "") else "-"), _ITEM_VALUE_LIMIT),
-        }
+    # 企微 button_interaction 的 horizontal_content_list 会触发 42035
+    # （数组长度校验），确认卡改为把字段压进 sub_title_text，彻底规避。
+    lines = [
+        f"{label}：{_clip(str(value if value not in (None, '') else '-'), _ITEM_VALUE_LIMIT)}"
         for label, value in fields
     ]
     desc = "确认后才会真正提交到一知平台。"
@@ -349,7 +345,7 @@ def build_task_confirm(*, token: str, kind: str, fields: list[tuple[str, Any]]) 
     return _button_card(
         title=_CONFIRM_TITLES[kind],
         desc=_clip(desc, 120),
-        items=items,
+        text=_clip("\n".join(lines), 300),
         buttons=[
             {"text": "取消", "key": f"task_form_cancel|{token}", "style": 2},
             {"text": "确认执行", "key": f"{_CONFIRM_ACTIONS[kind]}|{token}", "style": 1},

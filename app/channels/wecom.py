@@ -453,11 +453,43 @@ class WecomChannel(Channel):
         if not isinstance(card, dict) or not card.get("card_type"):
             raise ValueError("企微模板卡片缺少 card_type")
 
-        ack = await self._client.send_message(
-            chat_id, {"msgtype": "template_card", "template_card": card}
+        payload = {"msgtype": "template_card", "template_card": card}
+        items = card.get("horizontal_content_list") or []
+        # 卡片参数问题只有平台侧能判定，出错时日志必须带上完整报文才能定位
+        log.info(
+            "企微发送卡片 card_type=%s task_id=%s items=%d payload=%s",
+            card.get("card_type"),
+            card.get("task_id"),
+            len(items),
+            json.dumps(payload, ensure_ascii=False),
         )
+        try:
+            ack = await self._client.send_message(chat_id, payload)
+        except Exception as exc:  # noqa: BLE001
+            log.error(
+                "企微发送卡片异常 card_type=%s items=%d err=%s payload=%s",
+                card.get("card_type"),
+                len(items),
+                exc,
+                json.dumps(payload, ensure_ascii=False),
+            )
+            raise
         errcode = ack.get("errcode") if isinstance(ack, dict) else None
         if errcode not in (0, None):
+            log.error(
+                "企微发送卡片被拒 card_type=%s items=%d ack=%s payload=%s",
+                card.get("card_type"),
+                len(items),
+                json.dumps(ack, ensure_ascii=False, default=str),
+                json.dumps(payload, ensure_ascii=False),
+            )
             raise RuntimeError(
                 f"企微发送卡片失败：errcode={errcode} errmsg={ack.get('errmsg') or ''}"
             )
+        log.info(
+            "企微卡片回执 card_type=%s ack=%s",
+            card.get("card_type"),
+            json.dumps(ack, ensure_ascii=False, default=str)
+            if isinstance(ack, dict)
+            else ack,
+        )

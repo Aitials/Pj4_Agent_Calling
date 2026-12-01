@@ -80,6 +80,14 @@ def _claim_open(key: str) -> bool:
         return True
 
 
+def _log_open_failure(future) -> None:
+    """run_coroutine_threadsafe 的异常不会自己冒泡，必须显式记录。"""
+    try:
+        future.result()
+    except Exception:  # noqa: BLE001
+        log.exception("发卡流程异步执行失败")
+
+
 def _open(kind: str) -> str:
     # 延迟导入：避免工具层与通道层在模块加载期互相依赖
     from app.channels import get_active_channel, get_current_message
@@ -87,15 +95,28 @@ def _open(kind: str) -> str:
 
     channel = get_active_channel()
     message = get_current_message()
+    log.info(
+        "请求打开任务表单 kind=%s channel=%s text=%r",
+        kind,
+        getattr(channel, "name", None),
+        getattr(message, "text", None),
+    )
     if (
         channel is None
         or message is None
         or not getattr(channel, "supports_cards", False)
     ):
+        log.warning(
+            "跳过发卡：渠道或上下文不可用 kind=%s channel=%s message=%s",
+            kind,
+            channel is not None,
+            message is not None,
+        )
         return "当前渠道暂不支持表单卡片。"
 
     if not _has_intent(message.text, kind):
         action = _ACTION_LABELS.get(kind, "操作")
+        log.info("跳过发卡：无明确意图 kind=%s text=%r", kind, message.text)
         return (
             f"用户当前这句话没有明确表达“{action}外呼任务”的意图，已取消发卡。"
             f"请先向用户确认是否要{action}任务，确认后再调用本工具。"
@@ -103,6 +124,7 @@ def _open(kind: str) -> str:
 
     loop = getattr(channel, "_loop", None)
     if loop is None:
+        log.warning("跳过发卡：通道事件循环未就绪 kind=%s", kind)
         return "飞书通道尚未就绪，请稍后重试。"
 
     if not _claim_open(_guard_key(message)):
@@ -113,7 +135,8 @@ def _open(kind: str) -> str:
         )
 
     action = _OPEN_ACTIONS.get(kind, "open_create")
-    asyncio.run_coroutine_threadsafe(
+    log.info("调度发卡 action=%s operator=%s", action, message.user_id)
+    future = asyncio.run_coroutine_threadsafe(
         aicc_task_flow.handle_action(
             channel,
             action,
@@ -125,6 +148,7 @@ def _open(kind: str) -> str:
         ),
         loop,
     )
+    future.add_done_callback(_log_open_failure)
     return (
         "表单卡片已发送。请立即停止调用任何工具，"
         "直接用一句简短的话回复用户，提醒其在卡片中填写并提交。"
