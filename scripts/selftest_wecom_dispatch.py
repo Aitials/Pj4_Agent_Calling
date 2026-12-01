@@ -318,6 +318,53 @@ def test_offline_outbox() -> None:
     _check("提醒内容含撤回", "撤回" in enqueued[0][1])
 
 
+def test_repo_commits_writes() -> None:
+    """PyMySQL 2.x 的 with conn 只关闭连接不提交，写操作必须显式 commit。"""
+
+    class _FakeCursor:
+        def __init__(self) -> None:
+            self.lastrowid = 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def execute(self, *args, **kwargs):
+            return 0
+
+    class _FakeConn:
+        def __init__(self) -> None:
+            self.committed = 0
+            self.closed = False
+
+        def cursor(self):
+            return _FakeCursor()
+
+        def commit(self):
+            self.committed += 1
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            self.closed = True
+
+    conn = _FakeConn()
+    p = _Patcher()
+    try:
+        p.set(wecom_user_repo, "connect", lambda *a, **k: conn)
+        wecom_user_repo.remember("wot-abc")
+        wecom_user_repo.enqueue_outbox("wot-abc", "内容")
+        wecom_user_repo.mark_outbox_sent(1)
+    finally:
+        p.restore()
+
+    _check("成员/队列写入显式提交", conn.committed == 3, f"{conn.committed} 次 commit")
+    _check("写入后关闭连接", conn.closed is True)
+
+
 def test_attach_skipped() -> None:
     captured: dict = {}
     p = _Patcher()
@@ -353,6 +400,7 @@ def main() -> int:
         test_analysis_without_todo,
         test_remember_user,
         test_offline_outbox,
+        test_repo_commits_writes,
         test_attach_skipped,
         test_tools,
     ):

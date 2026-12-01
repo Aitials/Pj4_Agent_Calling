@@ -44,13 +44,18 @@ def remember(open_user_id: str, userid: str = "", name: str = "", source: str = 
         return
     conn = connect()
     try:
-        with conn, conn.cursor() as cur:
+        with conn.cursor() as cur:
             cur.execute(
                 _UPSERT_SQL,
                 (open_user_id, str(userid or "").strip(), str(name or "").strip(), source),
             )
+        # PyMySQL 2.x 的 with conn 只关闭连接、不提交，必须显式 commit
+        conn.commit()
     except pymysql.MySQLError as exc:
+        conn.rollback()
         raise _wrap_error(exc, "写入企微成员") from exc
+    finally:
+        conn.close()
 
 
 def get_member(open_user_id: str) -> dict | None:
@@ -116,15 +121,20 @@ def enqueue_outbox(open_user_id: str, content: str) -> int | None:
         return None
     conn = connect()
     try:
-        with conn, conn.cursor() as cur:
+        with conn.cursor() as cur:
             cur.execute(
                 "INSERT INTO `wecom_notify_outbox` (`open_user_id`, `content`) "
                 "VALUES (%s, %s)",
                 (open_user_id, text),
             )
-            return int(cur.lastrowid)
+            notice_id = int(cur.lastrowid)
+        conn.commit()
+        return notice_id
     except pymysql.MySQLError as exc:
+        conn.rollback()
         raise _wrap_error(exc, "写入企微通知队列") from exc
+    finally:
+        conn.close()
 
 
 def claim_outbox(limit: int = 20) -> list[dict]:
@@ -197,7 +207,11 @@ def reclaim_outbox(minutes: int = 10) -> int:
 def _update(sql: str, params: tuple) -> None:
     conn = connect()
     try:
-        with conn, conn.cursor() as cur:
+        with conn.cursor() as cur:
             cur.execute(sql, params)
+        conn.commit()
     except pymysql.MySQLError as exc:
+        conn.rollback()
         raise _wrap_error(exc, "更新企微通知队列") from exc
+    finally:
+        conn.close()
