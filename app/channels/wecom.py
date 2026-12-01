@@ -155,6 +155,7 @@ class WecomChannel(Channel):
         self._loop: asyncio.AbstractEventLoop | None = None
         self._form_handler = None
         self._tasks: set[asyncio.Task] = set()
+        self._notify_task: asyncio.Task | None = None
 
     def set_form_handler(self, handler) -> None:
         """注入卡片动作处理器（router 绑定 flow）。"""
@@ -179,6 +180,11 @@ class WecomChannel(Channel):
 
         await client.connect()
         log.info("企微长连接已启动，等待消息")
+
+        # 企微通知只能由持有长连接的进程发送，worker 内嵌在这里
+        from app.services import wecom_notify
+
+        self._notify_task = asyncio.create_task(wecom_notify.run_worker(self))
         await asyncio.Event().wait()
 
     # ------------------------------------------------------------------ 收消息
@@ -198,6 +204,9 @@ class WecomChannel(Channel):
             if not user_id:
                 log.warning("企微消息缺少发送人，已忽略 frame=%s", str(frame)[:300])
                 return
+
+            # 首次对话落库：机器人维度 ID（wot...）是派单寻址的唯一可靠来源
+            await self._remember_user(_sender_userid(body), user_id)
 
             text, prompt = self._extract_text(body, msgtype)
             if prompt:
@@ -271,6 +280,22 @@ class WecomChannel(Channel):
         except Exception:  # noqa: BLE001
             log.exception("解析企微身份失败，使用原始 ID user=%s", raw_user)
             return raw_user
+
+    @staticmethod
+    async def _remember_user(raw_user: str, resolved: str) -> None:
+        """采集「机器人维度 ID ↔ 明文工号」；落库失败只告警，不影响聊天。"""
+        raw_user = str(raw_user or "").strip()
+        if not raw_user:
+            return
+        plain = str(resolved or "").strip()
+        # 未配置自建应用时 resolved 就是原始 ID，此时不当作明文工号
+        userid = plain if plain and plain != raw_user else ""
+        try:
+            from app.repositories import wecom_user_repo
+
+            await asyncio.to_thread(wecom_user_repo.remember, raw_user, userid)
+        except Exception:  # noqa: BLE001
+            log.warning("企微成员落库失败 raw=%s（不影响聊天）", raw_user, exc_info=True)
 
     def _is_duplicate(self, msgid: str) -> bool:
         now = time.monotonic()
@@ -434,15 +459,20 @@ class WecomChannel(Channel):
         return None
 
     async def send_text_to_chat(self, chat_id: str, text: str) -> None:
-        """按会话 ID 主动推送 Markdown 文本。"""
+        """按会话 ID 主动推送 Markdown 文本；平台报错一律抛异常交给上层重试。"""
         if self._client is None:
             raise RuntimeError("企微通道尚未启动")
         if not chat_id:
             raise RuntimeError("企微发送失败：缺少 chat_id")
-        await self._client.send_message(
+        ack = await self._client.send_message(
             chat_id,
             {"msgtype": "markdown", "markdown": {"content": text or "（空消息）"}},
         )
+        errcode = ack.get("errcode") if isinstance(ack, dict) else None
+        if errcode not in (0, None):
+            raise RuntimeError(
+                f"企微发送消息失败：errcode={errcode} errmsg={ack.get('errmsg') or ''}"
+            )
 
     async def send_card_to_chat(self, chat_id: str, card: dict) -> None:
         """按会话 ID 主动发送模板卡片（企微 template_card）。"""

@@ -11,11 +11,12 @@ from app.repositories.customer_repo import connect, get_company_name
 
 log = logging.getLogger("dispatch_repo")
 
-# 各渠道在销售名单里的用户 ID 列；飞书沿用 open_id，钉钉用 dingtalk_userid，企微用 wecom_userid
+# 各渠道在销售名单里的用户 ID 列；飞书沿用 open_id，钉钉用 dingtalk_userid，
+# 企微用 wecom_open_id（机器人维度 wot ID，收发消息与建待办都用它）
 _CHANNEL_COLUMNS = {
     "feishu": "open_id",
     "dingtalk": "dingtalk_userid",
-    "wecom": "wecom_userid",
+    "wecom": "wecom_open_id",
 }
 
 
@@ -178,19 +179,34 @@ def enqueue_notice(notice: dict, conn=None) -> int | None:
             conn.close()
 
 
-def claim_pending(limit: int = 20) -> list[dict]:
-    """抢占待发送通知，置为 SENDING；多进程下用 SKIP LOCKED 避免重复。"""
+def claim_pending(
+    limit: int = 20, channel: str = "", exclude_channel: str = ""
+) -> list[dict]:
+    """抢占待发送通知，置为 SENDING；多进程下用 SKIP LOCKED 避免重复。
+
+    channel / exclude_channel 用于按渠道拆分 worker：
+    企微通知只能由 run_wecom 的机器人长连接发送，notifier 必须排除它。
+    """
     limit = max(1, min(int(limit or 20), 100))
+    where = [
+        "`status` = 'PENDING'",
+        "(`next_retry_at` IS NULL OR `next_retry_at` <= NOW())",
+    ]
+    params: list = []
+    if channel:
+        where.append("`channel` = %s")
+        params.append(channel.strip().lower())
+    if exclude_channel:
+        where.append("`channel` <> %s")
+        params.append(exclude_channel.strip().lower())
     conn = connect()
     try:
         conn.begin()
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT * FROM `dispatch_notice` "
-                "WHERE `status` = 'PENDING' "
-                "  AND (`next_retry_at` IS NULL OR `next_retry_at` <= NOW()) "
-                "ORDER BY `id` LIMIT %s FOR UPDATE SKIP LOCKED",
-                (limit,),
+                "SELECT * FROM `dispatch_notice` WHERE " + " AND ".join(where)
+                + " ORDER BY `id` LIMIT %s FOR UPDATE SKIP LOCKED",
+                (*params, limit),
             )
             rows = list(cur.fetchall())
             if rows:
@@ -335,21 +351,32 @@ def reset_failed() -> int:
         conn.close()
 
 
-def claim_analysis_pending(limit: int = 20, max_retry: int = 3) -> list[dict]:
+def claim_analysis_pending(
+    limit: int = 20, max_retry: int = 3, channel: str = "", exclude_channel: str = ""
+) -> list[dict]:
     """抢占待发送的分析结果通知（基础通知必须已 SENT）。"""
     limit = max(1, min(int(limit or 20), 100))
     max_retry = max(1, int(max_retry or 3))
+    where = [
+        "`analysis_status` = 'PENDING'",
+        "`status` = 'SENT'",
+        "`analysis_retry_count` < %s",
+    ]
+    params: list = [max_retry]
+    if channel:
+        where.append("`channel` = %s")
+        params.append(channel.strip().lower())
+    if exclude_channel:
+        where.append("`channel` <> %s")
+        params.append(exclude_channel.strip().lower())
     conn = connect()
     try:
         conn.begin()
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT * FROM `dispatch_notice` "
-                "WHERE `analysis_status` = 'PENDING' "
-                "  AND `status` = 'SENT' "
-                "  AND `analysis_retry_count` < %s "
-                "ORDER BY `id` LIMIT %s FOR UPDATE SKIP LOCKED",
-                (max_retry, limit),
+                "SELECT * FROM `dispatch_notice` WHERE " + " AND ".join(where)
+                + " ORDER BY `id` LIMIT %s FOR UPDATE SKIP LOCKED",
+                (*params, limit),
             )
             rows = list(cur.fetchall())
             if rows:

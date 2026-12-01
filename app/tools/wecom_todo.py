@@ -46,8 +46,8 @@ def _resolve_assignee(assignee: str) -> tuple[str, str, str]:
         return "", "", f"查询销售名单失败：{exc}"
     if not rows:
         return "", "", (
-            f"销售名单里没有找到「{text}」，或该销售还没配置企微工号。"
-            "请让管理员先维护 sales_assignee.wecom_userid。"
+            f"销售名单里没有找到「{text}」，或该销售还没配置企微 ID。"
+            "请让管理员先维护 sales_assignee.wecom_open_id（机器人维度 ID，wot 开头）。"
         )
     if len(rows) > 1:
         candidates = "\n".join(

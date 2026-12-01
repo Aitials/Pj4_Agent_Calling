@@ -27,13 +27,8 @@ from app.cards.high_intent_card import (  # noqa: E402
     build_high_intent_card,
     build_task_description,
     build_task_summary,
-    build_wecom_analysis_block,
-    build_wecom_analysis_summary,
-    build_wecom_notice_text,
-    build_wecom_todo_description,
-    build_wecom_todo_subject,
 )
-from app.clients import dingtalk_api, feishu_api, wecom_api, wecom_auth, wecom_todo  # noqa: E402
+from app.clients import dingtalk_api, feishu_api  # noqa: E402
 from app.core.config import CHANNEL  # noqa: E402
 from app.core.textfmt import clip_bytes  # noqa: E402
 from app.repositories import (  # noqa: E402
@@ -111,80 +106,22 @@ def send_one(notice: dict, max_retry: int) -> bool:
 
 
 def send_notice(notice: dict, max_retry: int) -> bool:
-    """按通知自带的 channel 分发：切通道后旧队列仍走原渠道。"""
+    """按通知自带的 channel 分发：切通道后旧队列仍走原渠道。
+
+    企微不在本进程发送：通知只能由 run_wecom 的长连接 worker 发出，
+    claim_pending 已用 exclude_channel 排除，这里只做防御。
+    """
     channel = str(notice.get("channel") or "feishu").strip().lower()
     if channel == "dingtalk":
         return send_dingtalk_one(notice, max_retry)
     if channel == "wecom":
-        return send_wecom_one(notice, max_retry)
+        log.warning("企微通知应由 run_wecom 发送，notifier 忽略 notice=%s", notice.get("id"))
+        return False
     return send_one(notice, max_retry)
 
 
-# 应用消息 markdown 上限 2048 字节，留余量
+# 应用消息 markdown 上限 2048 字节，留余量；企微 worker 复用同一口径
 WECOM_NOTICE_BYTES = 1900
-
-
-def send_wecom_one(notice: dict, max_retry: int) -> bool:
-    """企微派单：建待办（写简报）→ 发应用消息；待办失败只降级，不拦通知。
-
-    与钉钉的差异：钉钉待办失败会导致整条通知失败重试；企微按已确认的
-    「通知必达、待办尽力」，待办失败仍把线索发到人，`error_msg` 留痕待补建。
-    """
-    notice_id = int(notice["id"])
-    record_id = str(notice.get("trigger_record_id") or "")
-    user_id = str(notice.get("assignee_open_id") or "")
-    todo_id = str(notice.get("todo_id") or "")
-    todo_error = ""
-
-    try:
-        if not user_id:
-            raise RuntimeError("企微通知缺少销售工号（assignee_open_id）")
-        record = call_record_repo.get_call_record(record_id)
-        if not record:
-            raise RuntimeError(f"通话记录 {record_id} 不存在")
-
-        view = {
-            **record,
-            "company_name": notice.get("company_name"),
-            "trigger_phone": notice.get("trigger_phone"),
-        }
-
-        if not todo_id:
-            try:
-                if not wecom_auth.ensure_authorized():
-                    raise wecom_auth.WecomAuthError("CLI 未授权且自动重登失败")
-                todo_id = wecom_todo.create(
-                    build_wecom_todo_subject(view),
-                    build_wecom_todo_description(view, notice),
-                    [user_id],
-                )
-            except Exception as exc:  # noqa: BLE001
-                todo_error = f"todo_failed: {exc}"
-                log.warning(
-                    "企微待办创建失败，降级只发通知 notice=%s：%s", notice_id, exc
-                )
-                todo_id = ""
-
-        text = clip_bytes(
-            build_wecom_notice_text(view, notice, todo_created=bool(todo_id)),
-            WECOM_NOTICE_BYTES,
-        )
-        wecom_api.send_app_markdown(user_id, text)
-        dispatch_repo.mark_sent(notice_id, None, None, todo_id=todo_id or None)
-        if todo_error:
-            dispatch_repo.set_notice_error(notice_id, todo_error)
-        log.info(
-            "企微通知已发送 notice=%s record=%s assignee=%s todo=%s",
-            notice_id,
-            record_id,
-            notice.get("assignee_name") or user_id,
-            todo_id or "-",
-        )
-        return True
-    except Exception as exc:  # noqa: BLE001
-        return _mark_failed_with_retry(
-            notice, exc, max_retry, todo_id=todo_id or None
-        )
 
 
 def send_dingtalk_one(notice: dict, max_retry: int) -> bool:
@@ -297,7 +234,9 @@ def send_analysis_one(notice: dict, max_retry: int) -> bool:
     if str(notice.get("channel") or "feishu").strip().lower() == "dingtalk":
         return _send_dingtalk_analysis(notice, max_retry)
     if str(notice.get("channel") or "feishu").strip().lower() == "wecom":
-        return _send_wecom_analysis(notice, max_retry)
+        # 企微分析由 run_wecom 的 worker 处理（claim 阶段已排除）
+        log.warning("企微分析应由 run_wecom 发送，notifier 忽略 notice=%s", notice.get("id"))
+        return False
     try:
         record = call_record_repo.get_call_record(record_id)
         if not record:
@@ -423,82 +362,6 @@ def _send_dingtalk_analysis(notice: dict, max_retry: int) -> bool:
             log.exception("标记钉钉分析通知失败时又失败 notice=%s", notice_id)
         log.warning(
             "钉钉分析写入待办失败 notice=%s record=%s retry=%s：%s",
-            notice_id,
-            record_id,
-            retry_count,
-            exc,
-        )
-        return False
-
-
-def _send_wecom_analysis(notice: dict, max_retry: int) -> bool:
-    """企微分析：有待办就把简报写进描述，没待办就降级发一条摘要消息。
-
-    与钉钉的区别：钉钉把简报写待办简介后不再发消息；企微在待办缺失时
-    必须补一条摘要，否则销售拿不到分析结论。
-    """
-    notice_id = int(notice["id"])
-    record_id = str(notice.get("trigger_record_id") or "")
-    user_id = str(notice.get("assignee_open_id") or "")
-    todo_id = str(notice.get("todo_id") or "").strip()
-
-    if not user_id:
-        _fail_analysis_permanently(
-            notice_id, "企微分析无法写入：缺少销售工号", max_retry
-        )
-        return False
-
-    try:
-        record = call_record_repo.get_call_record(record_id)
-        if not record:
-            raise RuntimeError(f"通话记录 {record_id} 不存在")
-        analysis = analysis_repo.get_current(record_id)
-        if not analysis:
-            raise RuntimeError(f"通话 {record_id} 暂无分析结果")
-
-        view = {
-            **record,
-            "company_name": notice.get("company_name"),
-            "trigger_phone": notice.get("trigger_phone"),
-        }
-        profile = customer_repo.get_profile(str(record.get("credit_code") or ""))
-        plain = brief.build_plain_text(record, analysis, profile)
-
-        if todo_id:
-            block = build_wecom_analysis_block(plain)
-            description = build_wecom_todo_description(view, notice)
-            if block:
-                description = f"{description}\n\n{block}"
-            wecom_todo.update(todo_id, description=description, followers=[user_id])
-            dispatch_repo.mark_analysis_sent(notice_id)
-            dispatch_repo.mark_attachment_skipped(notice_id, "企微以待办描述承载简报")
-            log.info(
-                "企微分析已写入待办 notice=%s record=%s todo=%s 字节=%s",
-                notice_id,
-                record_id,
-                todo_id,
-                len(description.encode("utf-8")),
-            )
-            return True
-
-        text = clip_bytes(
-            build_wecom_analysis_summary(view, analysis, notice), WECOM_NOTICE_BYTES
-        )
-        wecom_api.send_app_markdown(user_id, text)
-        dispatch_repo.mark_analysis_sent(notice_id)
-        dispatch_repo.mark_attachment_skipped(notice_id, "无待办，降级为摘要消息")
-        log.info("企微分析降级为摘要消息 notice=%s record=%s", notice_id, record_id)
-        return True
-    except Exception as exc:  # noqa: BLE001
-        retry_count = int(notice.get("analysis_retry_count") or 0) + 1
-        try:
-            dispatch_repo.mark_analysis_failed(
-                notice_id, str(exc), retry_count, max_retry
-            )
-        except Exception:  # noqa: BLE001
-            log.exception("标记企微分析失败时又失败 notice=%s", notice_id)
-        log.warning(
-            "企微分析写入失败 notice=%s record=%s retry=%s：%s",
             notice_id,
             record_id,
             retry_count,
@@ -667,14 +530,15 @@ def main() -> int:
         return 0
 
     while True:
-        notices = dispatch_repo.claim_pending(args.batch)
+        # 企微通知由 run_wecom 内的机器人 worker 消费，这里必须排除，否则会被领走却发不出去
+        notices = dispatch_repo.claim_pending(args.batch, exclude_channel="wecom")
         if notices:
             log.info("本轮抢占 %s 条通知", len(notices))
         for notice in notices:
             send_notice(notice, max(1, int(args.max_retry or 3)))
 
         analysis_notices = dispatch_repo.claim_analysis_pending(
-            args.batch, max(1, int(args.max_retry or 3))
+            args.batch, max(1, int(args.max_retry or 3)), exclude_channel="wecom"
         )
         if analysis_notices:
             log.info("本轮抢占 %s 条分析通知", len(analysis_notices))

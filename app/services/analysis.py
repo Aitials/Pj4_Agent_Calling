@@ -127,8 +127,10 @@ def _notify_revoke(notice: dict, record: dict, analysis: dict) -> None:
         if channel == "dingtalk":
             dingtalk_api.send_bot_message([user_id], text)
         elif channel == "wecom":
-            # 企微通知走应用消息；用长连接推送会踢掉 run_wecom.py（单实例约束）
-            wecom_api.send_app_markdown(user_id, text)
+            # 分析进程没有长连接：写入出站队列，由 run_wecom 的 worker 代发
+            from app.repositories import wecom_user_repo
+
+            wecom_user_repo.enqueue_outbox(user_id, text)
         else:
             digest = hashlib.sha1(
                 f"revoke-{record.get('record_id')}".encode("utf-8")
