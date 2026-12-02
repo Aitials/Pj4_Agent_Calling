@@ -22,11 +22,14 @@ from app.cards.aicc_task_cards import (  # noqa: F401
     ORDER_TYPE_OPTIONS,
     STATUS_FILTER_OPTIONS,
 )
+from app.core import aicc_enums
 
 # text_notice 必须携带 card_action，缺失会报 42045（阶段 2 实测）
 CARD_ACTION = {"type": 1, "url": "https://work.weixin.qq.com/"}
 # 各字段保守截断，避免超长触发平台参数校验
 _OVERVIEW_LIMIT = 480
+# 企微 markdown content 上限 4096 字节（UTF-8），留余量防平台拒发
+_WECOM_MD_LIMIT = 4000
 _TITLE_LIMIT = 30
 _DESC_LIMIT = 60
 _OPTION_TEXT_LIMIT = 20
@@ -104,6 +107,29 @@ def _text_notice(*, title: str, desc: str = "", text: str = "") -> dict:
 
 def _clip(text: str, limit: int = _OVERVIEW_LIMIT) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _clip_bytes(text: str, limit: int = _WECOM_MD_LIMIT) -> str:
+    """按 UTF-8 字节截断，回退到完整字符边界，避免切断多字节中文。"""
+    data = text.encode("utf-8")
+    if len(data) <= limit:
+        return text
+    cut = limit
+    while cut > 0 and (data[cut] & 0xC0) == 0x80:
+        cut -= 1
+    return data[:cut].decode("utf-8", errors="ignore")
+
+
+def _status_color(status: str) -> str:
+    """映射企微 markdown 内置字体色：运行中绿、已结束灰、其余橙红。"""
+    code = (status or "").strip().upper()
+    if not code:
+        return ""
+    if code in aicc_enums.ACTIVE_TASK_STATUSES or code in aicc_enums.RUNNING_TASK_STATUSES:
+        return "info"
+    if code in aicc_enums.ENDED_TASK_STATUSES:
+        return "comment"
+    return "warning"
 
 
 def _unsupported() -> dict:
@@ -245,6 +271,76 @@ def build_status_overview(*, token: str, overview: dict) -> dict:
         title=f"{overview.get('name') or '-'} · 运行概况",
         text=_clip("\n".join(lines)),
     )
+
+
+def build_status_overview_md(*, overview: dict) -> str:
+    """把运行概况渲染成企微 markdown 文本。
+
+    卡片 sub_title_text 有「最多 8 行」渲染上限，长概况会被平台截断；
+    markdown 消息无行数限制（仅 4096 字节上限），且支持标题/粗体/颜色，
+    因此概况改走 markdown 发送。字段与卡片版 build_status_overview 保持一致。
+    """
+    progress = overview.get("progress") or {}
+    call = overview.get("call") or {}
+    config = overview.get("config") or {}
+    hints = overview.get("hints") or []
+
+    status_label = overview.get("status_label") or "-"
+    status = overview.get("status") or "-"
+    state_text = f"{status_label}（{status}）"
+    if overview.get("ended"):
+        state_text += " · 已结束"
+    color = _status_color(overview.get("status"))
+    if color:
+        state_line = f"**状态**：<font color=\"{color}\">{state_text}</font>"
+    else:
+        state_line = f"**状态**：{state_text}"
+
+    lines = [
+        f"# {overview.get('name') or '-'} · 运行概况",
+        "",
+        state_line,
+        f"**客户进度**：{progress.get('completed', 0)} / {progress.get('total', 0)}"
+        f"（{float(progress.get('percent') or 0):.1f}%）· 已过滤 {progress.get('filtered', 0)}",
+        f"**最近外呼**：{call.get('last_call_date') or '-'}",
+        f"**呼叫量**：{call.get('total', 0)} 通 · 接通 {call.get('answered', 0)} 通"
+        f"（{float(call.get('rate') or 0):.2f}%）",
+        f"**平均通话**：{float(call.get('avg_duration') or 0):.0f} 秒"
+        f" · 挂断率 {float(call.get('hangup_rate') or 0):.2f}%"
+        f" · A/B 占比 {float(call.get('ab_ratio') or 0):.2f}%",
+    ]
+
+    intents = overview.get("intents") or []
+    if intents:
+        lines.append(
+            "**意向**：" + " · ".join(
+                f"{item.get('name')} {item.get('count')} 个（{float(item.get('share') or 0):.1f}%）"
+                for item in intents
+            )
+        )
+    else:
+        lines.append("**意向**：暂无已分类意向")
+
+    if config.get("next_start"):
+        lines.append(f"**下次启动**：{config['next_start']}")
+    lines.append(
+        f"**话术**：{config.get('dialog_flow') or '-'} · **线路**：{config.get('lines') or '-'}"
+    )
+    lines.append(
+        f"**并发/BOT**：{config.get('concurrency', 0)} / {config.get('robot_count', 0)}"
+        f" · **时段**：{config.get('daily') or '-'}（{config.get('days') or '-'}）"
+    )
+    if hints:
+        lines.append(
+            "**异常提示**：<font color=\"warning\">"
+            + "；".join(str(item) for item in hints)
+            + "</font>"
+        )
+    lines.append(
+        f"**数据时间**：{overview.get('fetched_at') or '-'}（缓存不超过 60 秒）"
+    )
+
+    return _clip_bytes("\n".join(lines), _WECOM_MD_LIMIT)
 
 
 # ---------------------------------------------------------------------------
@@ -427,5 +523,6 @@ __all__ = [
     "build_status_filter",
     "build_status_list",
     "build_status_overview",
+    "build_status_overview_md",
     "build_task_confirm",
 ]

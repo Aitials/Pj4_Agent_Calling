@@ -108,6 +108,58 @@ class WecomCardBuilderTest(unittest.TestCase):
         self.assertIn("card_action", card)
         self.assertIn("客户进度：1 / 10", card["sub_title_text"])
 
+    def test_overview_md_renders_fields(self) -> None:
+        text = cards.build_status_overview_md(
+            overview={
+                "name": "演示任务",
+                "status": "IN_PROCESS",
+                "status_label": "进行中",
+                "progress": {"completed": 1, "total": 10, "percent": 10.0, "filtered": 2},
+                "call": {
+                    "total": 2,
+                    "answered": 1,
+                    "rate": 50.0,
+                    "avg_duration": 12,
+                    "hangup_rate": 1.0,
+                    "ab_ratio": 3.0,
+                    "last_call_date": "2026-12-01",
+                },
+                "intents": [{"name": "高意向", "count": 5, "share": 50.0}],
+                "config": {
+                    "next_start": "2026-12-02 10:00:00",
+                    "dialog_flow": "话术A",
+                    "lines": "线路B",
+                    "concurrency": 3,
+                    "robot_count": 2,
+                    "daily": "09:00-18:00",
+                    "days": "周一至周五",
+                },
+                "hints": ["客户不足"],
+                "fetched_at": "2026-12-02 10:00:00",
+            }
+        )
+        self.assertTrue(text.startswith("# 演示任务 · 运行概况"))
+        self.assertIn('**状态**：<font color="info">进行中（IN_PROCESS）</font>', text)
+        self.assertIn("**客户进度**：1 / 10（10.0%）· 已过滤 2", text)
+        self.assertIn('**异常提示**：<font color="warning">客户不足</font>', text)
+        self.assertIn("**数据时间**：2026-12-02 10:00:00", text)
+        self.assertLessEqual(len(text.encode("utf-8")), 4096)
+
+    def test_overview_md_clips_to_byte_limit(self) -> None:
+        text = cards.build_status_overview_md(
+            overview={
+                "name": "长文本任务",
+                "status": "NOT_STARTED",
+                "status_label": "未开始",
+                "hints": ["哈" * 5000],
+            }
+        )
+        self.assertLessEqual(len(text.encode("utf-8")), 4000)
+        # 截断必须落在完整字符边界，回 decode 不报错
+        text.encode("utf-8").decode("utf-8")
+        self.assertIn("# 长文本任务 · 运行概况", text)
+        self.assertIn("未开始", text)
+
     def test_action_ack_types(self) -> None:
         for card_type in ("button_interaction", "multiple_interaction", "vote_interaction"):
             card = cards.build_action_ack(card_type)

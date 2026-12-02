@@ -219,9 +219,18 @@ async def _send_status_overview(
     data = dict((record or {}).get("data") or {})
     data.update({"job_id": int(job_id), "filters": filters})
     forms.update(token, step="detail", data=data)
-    await channel.send_card_to_chat(
-        chat_id, cards.build_status_overview(token=token, overview=overview)
-    )
+    # 企微卡片 sub_title_text 最多渲染 8 行，长概况会被平台截断；
+    # 概况是终端展示无需交互，企微改发 markdown 消息（无行数限制、支持粗体/颜色）
+    if channel.name == "wecom":
+        from app.cards import aicc_task_cards_wecom
+
+        await channel.send_text_to_chat(
+            chat_id, aicc_task_cards_wecom.build_status_overview_md(overview=overview)
+        )
+    else:
+        await channel.send_card_to_chat(
+            chat_id, cards.build_status_overview(token=token, overview=overview)
+        )
 
 
 async def _status_query(channel, token: str, form_value: dict, operator: str, chat_id: str) -> None:
