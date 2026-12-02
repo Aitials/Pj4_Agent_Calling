@@ -50,6 +50,24 @@ def credentials_ready() -> bool:
     return bool(APP_KEY and APP_SECRET and TENANT_SIGN)
 
 
+def channel_for(feature: str, default: str = "openapi") -> str:
+    """按功能返回应走的通道：``openapi`` 或 ``cookie``。
+
+    读取 ``AICC_CHANNEL_<FEATURE>``（如 ``AICC_CHANNEL_JOB_DETAIL``），默认走 openapi。
+    选择 openapi 但三件套不全时自动降级 cookie，避免切换后整条链路硬挂。
+    """
+    raw = (get_env(f"AICC_CHANNEL_{feature}", default) or "").strip().lower() or default
+    if raw not in ("openapi", "cookie"):
+        log.warning("通道开关 AICC_CHANNEL_%s=%s 非法，回退默认 %s", feature, raw, default)
+        raw = default
+    if raw == "openapi" and not credentials_ready():
+        log.warning(
+            "AICC_CHANNEL_%s=openapi 但 OpenAPI 凭证不全，自动降级为 cookie", feature
+        )
+        return "cookie"
+    return raw
+
+
 def signature(timestamp: int) -> str:
     raw = (
         TENANT_SIGN

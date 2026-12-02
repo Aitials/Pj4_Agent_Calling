@@ -14,13 +14,13 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from app.clients import tanyibot
+from app.clients import tanyibot, tanyibot_openapi
 from app.core.aicc_enums import (
     ACTIVE_TASK_STATUSES,
     ENDED_TASK_STATUSES,
     STARTABLE_TASK_STATUSES,
 )
-from app.tools.aicc_task_status import fetch_status
+from app.tools.aicc_task_status import fetch_detail, fetch_status, status_from_detail
 
 SYSTEM_TYPE = "CALL_OUT"
 DAYS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"]
@@ -161,6 +161,8 @@ def _extract_job_id(data) -> int | None:
 
 
 def _error_text(exc: Exception, action: str) -> str:
+    if isinstance(exc, tanyibot_openapi.OpenApiError):
+        return f"{action}失败：{exc.message}（开放平台错误码 {exc.code}）"
     if isinstance(exc, tanyibot.AiccError):
         if exc.code == 400:
             return f"{action}失败：{exc.message}（如持续出现，请检查 .env 中的账号密码）"
@@ -331,10 +333,7 @@ def start_call_task(robot_call_job_id: int) -> str:
         if job_id <= 0:
             raise ValueError("任务 ID 必须是正整数")
 
-        detail = tanyibot.get(
-            "/apiEngine/robotCallJob/getById",
-            params={"robotCallJobId": job_id, "systemType": SYSTEM_TYPE},
-        ) or {}
+        detail = fetch_detail(job_id)
         job = detail.get("robotCallJob") or {}
         if not job:
             return f"启动任务失败：任务 {job_id} 不存在或无权访问"
@@ -348,11 +347,18 @@ def start_call_task(robot_call_job_id: int) -> str:
         if status and status not in _STARTABLE:
             return f"任务「{name}」（{job_id}）当前状态为 {status}，暂时不能启动"
 
-        tanyibot.post(
-            "/apiEngine/robotCallJob/execute",
-            params={"robotCallJobId": job_id, "operation": "START"},
-        )
-        latest = fetch_status(job_id)
+        if tanyibot_openapi.channel_for("JOB_START") == "openapi":
+            tanyibot_openapi.post(
+                "/apiOpen/v1/job/start",
+                json_body={"robotCallJobId": job_id},
+            )
+            latest = status_from_detail(fetch_detail(job_id))
+        else:
+            tanyibot.post(
+                "/apiEngine/robotCallJob/execute",
+                params={"robotCallJobId": job_id, "operation": "START"},
+            )
+            latest = fetch_status(job_id)
     except ValueError as exc:
         return f"启动任务失败：{exc}"
     except Exception as exc:  # noqa: BLE001
@@ -376,10 +382,7 @@ def start_call_task(robot_call_job_id: int) -> str:
 
 def job_brief(job_id: int) -> dict:
     """读取任务摘要，供确认卡展示。"""
-    detail = tanyibot.get(
-        "/apiEngine/robotCallJob/getById",
-        params={"robotCallJobId": int(job_id), "systemType": SYSTEM_TYPE},
-    ) or {}
+    detail = fetch_detail(job_id)
     job = detail.get("robotCallJob") or {}
     return {
         "id": int(job.get("robotCallJobId") or job_id),

@@ -16,7 +16,7 @@ import threading
 import time
 from datetime import date, datetime, timedelta
 
-from app.clients import tanyibot
+from app.clients import tanyibot, tanyibot_openapi
 from app.core import cache
 from app.core.aicc_enums import (
     ENDED_TASK_STATUSES as ENDED_STATUSES,
@@ -183,11 +183,12 @@ def find_jobs_by_keyword(keyword: str) -> list[dict]:
         return []
     if text.isdigit():
         try:
-            detail = tanyibot.get(
-                "/apiEngine/robotCallJob/getById",
-                params={"robotCallJobId": int(text), "systemType": SYSTEM_TYPE},
-            ) or {}
+            detail = fetch_detail(int(text))
         except tanyibot.AiccError as exc:
+            if exc.code == 404:
+                return []
+            raise
+        except tanyibot_openapi.OpenApiError as exc:
             if exc.code == 404:
                 return []
             raise
@@ -216,8 +217,57 @@ def fetch_status(job_id: int) -> dict:
     return {}
 
 
+def detail_channel() -> str:
+    """任务详情/状态走哪条通道，由 AICC_CHANNEL_JOB_DETAIL 决定。"""
+    return tanyibot_openapi.channel_for("JOB_DETAIL")
+
+
+def fetch_detail(job_id: int) -> dict:
+    """读取任务详情，按 JOB_DETAIL 开关切换通道。
+
+    openapi 走 `/apiOpen/v1/job/getJobDetail`，并归一化为与后台 `getById` 一致的结构：
+    - 话术名从 `robotCallJob.dialogFlowName` 补到顶层（后台接口在顶层返回）；
+    - `concurrencyQuota` / `robotCount` 缺失时用 `base*` 版兜底。
+    cookie 走 `/apiEngine/robotCallJob/getById`。
+    """
+    job_id = int(job_id)
+    if detail_channel() == "openapi":
+        data = tanyibot_openapi.get(
+            "/apiOpen/v1/job/getJobDetail",
+            params={"robotCallJobId": job_id},
+        ) or {}
+        job = data.get("robotCallJob") or {}
+        if not job:
+            raise tanyibot_openapi.OpenApiError(404, f"任务 {job_id} 不存在或无权访问")
+        data["dialogFlowName"] = job.get("dialogFlowName") or data.get("dialogFlowName")
+        if job.get("concurrencyQuota") is None:
+            job["concurrencyQuota"] = job.get("baseConcurrencyQuota")
+        if job.get("robotCount") is None:
+            job["robotCount"] = job.get("baseRobotCount")
+        if job.get("phoneType") is None:
+            lines = data.get("jobPhoneNumberList") or []
+            if lines and isinstance(lines[0], dict):
+                job["phoneType"] = lines[0].get("phoneType")
+        data["robotCallJob"] = job
+        return data
+    return tanyibot.get(
+        "/apiEngine/robotCallJob/getById",
+        params={"robotCallJobId": job_id, "systemType": SYSTEM_TYPE},
+    ) or {}
+
+
+def status_from_detail(detail: dict) -> dict:
+    """从详情派生 getStatus 的最小结构（status / nextStartDatetime），供启动后刷新复用。"""
+    job = detail.get("robotCallJob") or {}
+    return {
+        "status": job.get("status") or "",
+        "nextStartDatetime": job.get("nextStartDatetime") or "",
+    }
+
+
 def _snapshot(job_id: int, force: bool = False) -> dict:
-    key = f"aicc:task:status:{job_id}"
+    channel = detail_channel()
+    key = f"aicc:task:status:{channel}:{job_id}"
     if force:
         cache.delete(key)
 
@@ -235,17 +285,17 @@ def _snapshot(job_id: int, force: bool = False) -> dict:
                 return hit
 
         def loader() -> dict:
-            detail = tanyibot.get(
-                "/apiEngine/robotCallJob/getById",
-                params={"robotCallJobId": job_id, "systemType": SYSTEM_TYPE},
-            ) or {}
+            detail = fetch_detail(job_id)
+            # openapi 通道不单独调 getStatus，直接从详情派生
+            status = status_from_detail(detail) if channel == "openapi" else fetch_status(job_id)
+            # 任务统计属阶段二范围，暂仍走 Cookie 通道
             stats = tanyibot.get(
                 "/apiEngine/callStats/callJobFullStatsInfo",
                 params={"robotCallJobId": job_id, "systemType": SYSTEM_TYPE},
             ) or {}
             return {
                 "detail": detail,
-                "status": fetch_status(job_id),
+                "status": status,
                 "stats": stats,
                 "fetched_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             }
