@@ -30,6 +30,7 @@ _OPEN_ACTIONS = {"create": "open_create", "start": "open_start", "pause": "open_
 _ACTION_LABELS = {"create": "创建", "start": "启动", "pause": "暂停"}
 _STATUS_WORDS = (
     "状态", "进度", "概况", "情况", "怎么样", "跑得", "进展", "完成多少", "运行", "跑到",
+    "详情", "查看", "查询", "数据", "几分",
 )
 
 
@@ -61,11 +62,10 @@ def _has_pause_intent(text: str) -> bool:
     return bool(re.search(r"(暂停|停止|停掉)\s*\d{6,}", text))
 
 
-def _guard_key(message) -> str:
+def _guard_key(message, scope: str = "form") -> str:
     message_id = str(getattr(message, "message_id", "") or "")
-    if message_id:
-        return message_id
-    return f"{message.user_id}:{(message.text or '')[:50]}"
+    base = message_id or f"{message.user_id}:{(message.text or '')[:50]}"
+    return f"{base}:{scope}"
 
 
 def _claim_open(key: str) -> bool:
@@ -209,34 +209,73 @@ def _has_status_intent(text: str) -> bool:
     return "任务" in text and any(word in text for word in ("查", "看", "多少", "如何"))
 
 
+def _keyword_ok(keyword: str) -> bool:
+    """模型抽出的关键词是否足够具体：至少 2 个字符或 6 位以上数字 ID。"""
+    return len(keyword) >= 2 or bool(re.search(r"\d{6,}", keyword))
+
+
 def _open_status(task_keyword: str) -> str:
     from app.channels import get_active_channel, get_current_message
     from app.flows import aicc_task_flow
 
     channel = get_active_channel()
     message = get_current_message()
+    keyword = (task_keyword or "").strip()
+    log.info(
+        "请求打开任务状态卡片 channel=%s text=%r keyword=%r",
+        getattr(channel, "name", None),
+        getattr(message, "text", None),
+        keyword,
+    )
     if (
         channel is None
         or message is None
         or not getattr(channel, "supports_cards", False)
     ):
+        log.warning(
+            "跳过状态卡片：渠道或上下文不可用 channel=%s message=%s",
+            channel is not None,
+            message is not None,
+        )
         return "当前渠道暂不支持任务状态卡片。"
 
-    if not _has_status_intent(message.text):
+    # 模型已经抽出具体任务名/ID 时，意图已成立，不再用原话校验；
+    # 没有可用关键词时才退回原话判断，避免「你好」「在吗」也发卡
+    if not _keyword_ok(keyword) and not _has_status_intent(message.text):
+        if not _claim_open(_guard_key(message, "status_refuse")):
+            log.info("重复请求状态卡片且仍无意图，返回终止指令 text=%r", message.text)
+            return (
+                "该消息已处理过，请立即停止调用任何工具，"
+                "直接用一句话反问用户要查看哪个外呼任务。"
+            )
+        log.info("跳过状态卡片：无明确意图 text=%r", message.text)
         return (
             "用户当前这句话没有明确查询任务状态的意图，已取消发卡。"
-            "请先向用户确认是否要查看某个外呼任务的运行情况。"
+            "请先向用户确认是否要查看某个外呼任务的运行情况；确认前不要重复调用本工具。"
         )
+
+    # 关键词过于宽泛（单字等）时按“无关键词”处理，走筛选卡
+    if not _keyword_ok(keyword):
+        keyword = ""
 
     loop = getattr(channel, "_loop", None)
     if loop is None:
+        log.warning("跳过状态卡片：通道事件循环未就绪")
         return "飞书通道尚未就绪，请稍后重试。"
 
-    asyncio.run_coroutine_threadsafe(
+    if not _claim_open(_guard_key(message, "status")):
+        log.warning("同一消息重复请求状态卡片，已忽略 user=%s", message.user_id)
+        return (
+            "本消息的状态卡片已发送过，禁止重复发送。"
+            "请立即停止调用任何工具，直接用一句话提醒用户查看卡片。"
+        )
+
+    log.info("调度状态卡片 keyword=%r operator=%s", keyword, message.user_id)
+    future = asyncio.run_coroutine_threadsafe(
         aicc_task_flow.handle_action(
             channel,
             "open_status",
-            {"task_keyword": (task_keyword or "").strip()},
+            {"task_keyword": keyword},
             {},
             message.user_id,
             channel._chat_id(message),
@@ -244,9 +283,13 @@ def _open_status(task_keyword: str) -> str:
         ),
         loop,
     )
-    if (task_keyword or "").strip():
-        return "已按任务名/ID 查询，若匹配到多个任务会先发任务选择卡片。"
-    return "已发送任务筛选卡片，请让用户选择筛选条件后查看运行概况。"
+    future.add_done_callback(_log_open_failure)
+    if keyword:
+        return (
+            f"状态卡片已发送（已按「{keyword}」匹配）。"
+            "请立即停止调用任何工具，用一句话提醒用户查看卡片。"
+        )
+    return "筛选卡片已发送。请立即停止调用任何工具，用一句话提醒用户选择筛选条件。"
 
 
 @tool(parse_docstring=True)
@@ -259,7 +302,8 @@ def query_aicc_task_status(task_keyword: str = "") -> str:
     不要使用：问整体看板/接通率（用 query_aicc_dashboard）；问客户资料（用 query_customer_profile）；
               寒暄或没有任务语义时不要调用。
     副作用：会向当前会话发送任务筛选卡或概况卡。
-    返回：发卡结果提示；关键词命中多个任务时会先发选择卡。
+    返回：发卡结果提示；成功后立即停止调用工具，用一句话提醒用户查看。
+          关键词无匹配时仅返回文字说明，不会发筛选卡。
 
     Args:
         task_keyword: 用户明确提到的任务名称片段或任务 ID；用户没提就留空，不要猜测或编造。

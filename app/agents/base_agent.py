@@ -202,4 +202,4 @@ class BaseAgent:
                     yield content
         except GraphRecursionError:
             log.warning("达到递归上限 %d，已中止本轮", AGENT_RECURSION_LIMIT)
-            yield "处理步骤过多，已中止本轮。请换个说法再试一次。"
+            yield "处理步骤过多，已中止本轮。请补充任务名或任务 ID 后再发我一次，我重新查。"

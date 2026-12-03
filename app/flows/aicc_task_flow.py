@@ -188,8 +188,10 @@ async def open_status_form(
             ),
         )
         return
-    await channel.send_card_to_chat(
-        chat_id, cards.build_status_filter(token=token, error=f"未找到包含「{keyword}」的任务")
+    # 关键词零命中时直接说明，不再发筛选卡让用户重选一遍
+    await channel.send_text_to_chat(
+        chat_id,
+        f"没找到叫「{keyword}」的任务，请确认任务名，或回复“最近有哪些任务”我来列一下。",
     )
 
 
