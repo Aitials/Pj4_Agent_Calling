@@ -162,19 +162,13 @@ AICC_PASSWORD=
 AICC_COOKIE=                    # 首次可留空，登录成功后自动回写
 AICC_DIALOG_BOTS=               # 新建任务可选的话术 BOT 白名单，格式 123:名称,456:名称
 
-# ===== OpenAPI 通道（任务详情 / 启动 / 可启动列表；三件套不全自动降级 Cookie）=====
+# ===== OpenAPI 通道（任务详情 / 启动 / 可启动列表 / 名称搜索）=====
 AICC_APP_KEY=
 AICC_APP_SECRET=
 AICC_TENANT_SIGN=
 AICC_OPENAPI_BASE_URL=https://openapi.tanyibot.com
 AICC_OPENAPI_VERSION=v1
 AICC_OPENAPI_MAX_CONCURRENCY=3  # 默认 3
-
-# ===== 通道开关（阶段一）：取值 openapi / cookie，默认 openapi =====
-# 回退方式：把对应项改成 cookie 后重启即可切回旧通道
-AICC_CHANNEL_JOB_DETAIL=openapi
-AICC_CHANNEL_JOB_START=openapi
-AICC_CHANNEL_STARTABLE_JOBS=openapi
 ```
 
 可选配置：`HISTORY_MAX_ROUNDS`（默认 10）、`HISTORY_MAX_TOKENS`（默认 6000）、`AGENT_RECURSION_LIMIT`（默认 12）、`PG_POOL_MAX`（默认 5）、`ALLOW_GROUP_CHAT`（默认 false）、`AICC_DASHBOARD_TTL`（默认 600）、`AICC_TASK_STATUS_TTL`（默认 60）。

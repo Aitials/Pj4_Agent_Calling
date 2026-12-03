@@ -20,7 +20,7 @@ from app.core.aicc_enums import (
     ENDED_TASK_STATUSES,
     STARTABLE_TASK_STATUSES,
 )
-from app.tools.aicc_task_status import fetch_detail, fetch_status, status_from_detail
+from app.tools.aicc_task_status import fetch_detail, status_from_detail
 
 SYSTEM_TYPE = "CALL_OUT"
 DAYS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"]
@@ -347,18 +347,11 @@ def start_call_task(robot_call_job_id: int) -> str:
         if status and status not in _STARTABLE:
             return f"任务「{name}」（{job_id}）当前状态为 {status}，暂时不能启动"
 
-        if tanyibot_openapi.channel_for("JOB_START") == "openapi":
-            tanyibot_openapi.post(
-                "/apiOpen/v1/job/start",
-                json_body={"robotCallJobId": job_id},
-            )
-            latest = status_from_detail(fetch_detail(job_id))
-        else:
-            tanyibot.post(
-                "/apiEngine/robotCallJob/execute",
-                params={"robotCallJobId": job_id, "operation": "START"},
-            )
-            latest = fetch_status(job_id)
+        tanyibot_openapi.post(
+            "/apiOpen/v1/job/start",
+            json_body={"robotCallJobId": job_id},
+        )
+        latest = status_from_detail(fetch_detail(job_id))
     except ValueError as exc:
         return f"启动任务失败：{exc}"
     except Exception as exc:  # noqa: BLE001

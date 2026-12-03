@@ -18,6 +18,7 @@ from typing import Any
 
 from app.clients import tanyibot, tanyibot_openapi
 from app.core import cache
+from app.core.aicc_enums import STARTABLE_TASK_STATUSES
 from app.core.config import get_env
 
 log = logging.getLogger("aicc_options")
@@ -194,75 +195,46 @@ def _flatten_folders(rows: list[Any], depth: int = 0) -> list[dict]:
     return result
 
 
-# 允许发起启动的任务状态；cookie 与 openapi 两通道共用，保证下拉内容一致
-STARTABLE_STATUSES = ("NOT_STARTED", "PAUSED", "USER_PAUSE", "STOPPED")
+# 允许发起启动的任务状态；与 aicc_enums.STARTABLE_TASK_STATUSES 对齐，
+# 避免出现「能启动但下拉里选不到」的漏项
+STARTABLE_STATUSES = STARTABLE_TASK_STATUSES
 
-
-def _startable_jobs_cookie() -> list[dict]:
-    """Cookie 通道：listForCollection 的分页数据在 simplePageInfo 下，不是顶层 content。"""
-    jobs: list[dict] = []
-    for page in range(1, MAX_PAGES + 1):
-        data = tanyibot.get(
-            "/apiEngine/robotCallJob/listForCollection",
-            params={
-                "enableTop": "false",
-                "pageNum": page,
-                "pageSize": PAGE_SIZE,
-                "folderId": "",
-                "name": "",
-                "statusSet": "",
-                "orderType": "DRAG_SORT",
-                "beginCreateDate": "",
-                "endCreateDate": "",
-                "jobIds": "",
-                "systemType": "CALL_OUT",
-            },
-        ) or {}
-        page_info = data.get("simplePageInfo") or {}
-        rows = page_info.get("content") or []
-        jobs.extend(
-            {
-                "id": int(row.get("robotCallJobId") or 0),
-                "name": row.get("name") or f"任务-{row.get('robotCallJobId')}",
-                "status": row.get("status") or "",
-                "dialogFlowName": row.get("dialogFlowName") or "",
-            }
-            for row in rows
-            if str(row.get("status") or "") in STARTABLE_STATUSES
-            and row.get("robotCallJobId")
-        )
-        if page >= int(page_info.get("pages") or 1) or not rows:
-            break
-    return jobs
+# openapi 按状态检索只接受官方枚举；PAUSED / STOPPED 是后台历史别名，
+# 传进 status 会返回 500「系统未知错误」，因此不参与逐状态拉取
+OPENAPI_STARTABLE_STATUSES = tuple(
+    status for status in sorted(STARTABLE_STATUSES) if status not in ("PAUSED", "STOPPED")
+)
 
 
 def _startable_jobs_openapi() -> list[dict]:
-    """OpenAPI 通道：getJobs 只支持单状态筛选，这里拉全量后本地按可启动状态过滤。"""
+    """OpenAPI 通道：按可启动状态逐个查询，避免全量翻页与条数上限。
+
+    getJobs 的 status 只支持单状态筛选；PAUSED / STOPPED 会 500，已从状态集合剔除。
+    """
     jobs: dict[int, dict] = {}
-    for page in range(1, MAX_PAGES + 1):
-        data = tanyibot_openapi.get(
-            "/apiOpen/v1/job/getJobs",
-            params={"pageNum": page, "pageSize": PAGE_SIZE},
-        ) or {}
-        rows = data.get("content") or []
-        for row in rows:
-            job_id = row.get("robotCallJobId")
-            status = str(row.get("status") or "")
-            if not job_id or status not in STARTABLE_STATUSES:
-                continue
-            jobs[int(job_id)] = {
-                "id": int(job_id),
-                "name": row.get("name") or f"任务-{job_id}",
-                "status": status,
-                "dialogFlowName": row.get("dialogFlowName") or "",
-            }
-        if page >= int(data.get("pages") or 1) or not rows:
-            break
+    for status in OPENAPI_STARTABLE_STATUSES:
+        for page in range(1, MAX_PAGES + 1):
+            data = tanyibot_openapi.get(
+                "/apiOpen/v1/job/getJobs",
+                params={"status": status, "pageNum": page, "pageSize": PAGE_SIZE},
+            ) or {}
+            rows = data.get("content") or []
+            for row in rows:
+                job_id = row.get("robotCallJobId")
+                row_status = str(row.get("status") or "")
+                if not job_id or row_status not in STARTABLE_STATUSES:
+                    continue
+                jobs[int(job_id)] = {
+                    "id": int(job_id),
+                    "name": row.get("name") or f"任务-{job_id}",
+                    "status": row_status,
+                    "dialogFlowName": row.get("dialogFlowName") or "",
+                }
+            if page >= int(data.get("pages") or 1) or not rows:
+                break
     return sorted(jobs.values(), key=lambda item: -item["id"])
 
 
 def startable_jobs() -> list[dict]:
-    """可启动状态的任务，供启动表单下拉；按 AICC_CHANNEL_STARTABLE_JOBS 切换通道。"""
-    channel = tanyibot_openapi.channel_for("STARTABLE_JOBS")
-    loader = _startable_jobs_openapi if channel == "openapi" else _startable_jobs_cookie
-    return _options(f"aicc:opts:startable_jobs:{channel}", loader)
+    """可启动状态的任务，供启动表单下拉。"""
+    return _options("aicc:opts:startable_jobs", _startable_jobs_openapi)

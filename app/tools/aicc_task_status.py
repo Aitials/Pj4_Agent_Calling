@@ -1,11 +1,12 @@
 """一知外呼任务：状态查询与运行概况。
 
-接口事实（2026-11-17 实测）：
-- 任务列表  GET  /apiEngine/robotCallJob/listForCollection
+接口事实：
+- 任务列表  GET  /apiEngine/robotCallJob/listForCollection（Cookie，供通话记录同步按时间拉任务）
   分页数据在 `simplePageInfo` 下；statusSet 为空时连已归档任务一起返回，需要本地过滤。
-- 任务详情  GET  /apiEngine/robotCallJob/getById
-- 任务状态  GET  /apiEngine/robotCallJob/getStatus（返回单键对象数组）
-- 任务统计  GET  /apiEngine/callStats/callJobFullStatsInfo
+- 任务详情  GET  /apiOpen/v1/job/getJobDetail（openapi）
+  任务状态不单独查询，直接从详情派生。
+- 名称搜索  GET  /apiOpen/v1/job/getJobs?name=（openapi，模糊匹配）
+- 任务统计  GET  /apiEngine/callStats/callJobFullStatsInfo（Cookie，阶段二迁移）
   一次拿到 taskProgress、intentLevel、intentLevelTagDetailList、dialResult 等；
   注意 `/apiEngine/intentMessage/jobStatusCount` 是短信发送状态计数，不是意向分布。
 """
@@ -176,6 +177,29 @@ def query_jobs(
     return jobs
 
 
+def _search_jobs_openapi(text: str, max_jobs: int = 50) -> list[dict]:
+    """openapi 名称搜索：服务端模糊匹配 + 本地包含过滤，结果按创建时间倒序。"""
+    jobs: list[dict] = []
+    for page in range(1, MAX_PAGES + 1):
+        data = tanyibot_openapi.get(
+            "/apiOpen/v1/job/getJobs",
+            params={"name": text, "pageNum": page, "pageSize": PAGE_SIZE},
+        ) or {}
+        rows = data.get("content") or []
+        for row in rows:
+            if not isinstance(row, dict) or not row.get("robotCallJobId"):
+                continue
+            if str(row.get("status") or "") == "ARCHIVED":
+                continue
+            jobs.append(_summary(row))
+        if page >= _int(data.get("pages") or 1) or not rows:
+            break
+    lowered = text.lower()
+    matched = [job for job in jobs if lowered in str(job.get("name") or "").lower()]
+    matched.sort(key=lambda item: item.get("create_time") or "", reverse=True)
+    return matched[:max_jobs]
+
+
 def find_jobs_by_keyword(keyword: str) -> list[dict]:
     """语义入口：纯数字按 ID 精确查，其余按名称包含匹配。"""
     text = (keyword or "").strip()
@@ -184,10 +208,6 @@ def find_jobs_by_keyword(keyword: str) -> list[dict]:
     if text.isdigit():
         try:
             detail = fetch_detail(int(text))
-        except tanyibot.AiccError as exc:
-            if exc.code == 404:
-                return []
-            raise
         except tanyibot_openapi.OpenApiError as exc:
             if exc.code == 404:
                 return []
@@ -197,63 +217,35 @@ def find_jobs_by_keyword(keyword: str) -> list[dict]:
             return []
         return [_summary(job)]
 
-    jobs = query_jobs(name=text, days=0, max_jobs=50, status="ALL")
-    lowered = text.lower()
-    return [job for job in jobs if lowered in str(job.get("name") or "").lower()]
-
-
-def fetch_status(job_id: int) -> dict:
-    """getStatus 返回单键对象数组，需要遍历取值。"""
-    rows = tanyibot.get(
-        "/apiEngine/robotCallJob/getStatus",
-        params={"robotCallJobIds": str(job_id), "systemType": SYSTEM_TYPE},
-    ) or []
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        value = row.get(str(job_id))
-        if isinstance(value, dict):
-            return value
-    return {}
-
-
-def detail_channel() -> str:
-    """任务详情/状态走哪条通道，由 AICC_CHANNEL_JOB_DETAIL 决定。"""
-    return tanyibot_openapi.channel_for("JOB_DETAIL")
+    return _search_jobs_openapi(text, max_jobs=50)
 
 
 def fetch_detail(job_id: int) -> dict:
-    """读取任务详情，按 JOB_DETAIL 开关切换通道。
+    """读取任务详情（openapi）。
 
-    openapi 走 `/apiOpen/v1/job/getJobDetail`，并归一化为与后台 `getById` 一致的结构：
+    走 `/apiOpen/v1/job/getJobDetail`，并归一化为与后台 `getById` 一致的结构：
     - 话术名从 `robotCallJob.dialogFlowName` 补到顶层（后台接口在顶层返回）；
     - `concurrencyQuota` / `robotCount` 缺失时用 `base*` 版兜底。
-    cookie 走 `/apiEngine/robotCallJob/getById`。
     """
     job_id = int(job_id)
-    if detail_channel() == "openapi":
-        data = tanyibot_openapi.get(
-            "/apiOpen/v1/job/getJobDetail",
-            params={"robotCallJobId": job_id},
-        ) or {}
-        job = data.get("robotCallJob") or {}
-        if not job:
-            raise tanyibot_openapi.OpenApiError(404, f"任务 {job_id} 不存在或无权访问")
-        data["dialogFlowName"] = job.get("dialogFlowName") or data.get("dialogFlowName")
-        if job.get("concurrencyQuota") is None:
-            job["concurrencyQuota"] = job.get("baseConcurrencyQuota")
-        if job.get("robotCount") is None:
-            job["robotCount"] = job.get("baseRobotCount")
-        if job.get("phoneType") is None:
-            lines = data.get("jobPhoneNumberList") or []
-            if lines and isinstance(lines[0], dict):
-                job["phoneType"] = lines[0].get("phoneType")
-        data["robotCallJob"] = job
-        return data
-    return tanyibot.get(
-        "/apiEngine/robotCallJob/getById",
-        params={"robotCallJobId": job_id, "systemType": SYSTEM_TYPE},
+    data = tanyibot_openapi.get(
+        "/apiOpen/v1/job/getJobDetail",
+        params={"robotCallJobId": job_id},
     ) or {}
+    job = data.get("robotCallJob") or {}
+    if not job:
+        raise tanyibot_openapi.OpenApiError(404, f"任务 {job_id} 不存在或无权访问")
+    data["dialogFlowName"] = job.get("dialogFlowName") or data.get("dialogFlowName")
+    if job.get("concurrencyQuota") is None:
+        job["concurrencyQuota"] = job.get("baseConcurrencyQuota")
+    if job.get("robotCount") is None:
+        job["robotCount"] = job.get("baseRobotCount")
+    if job.get("phoneType") is None:
+        lines = data.get("jobPhoneNumberList") or []
+        if lines and isinstance(lines[0], dict):
+            job["phoneType"] = lines[0].get("phoneType")
+    data["robotCallJob"] = job
+    return data
 
 
 def status_from_detail(detail: dict) -> dict:
@@ -266,8 +258,7 @@ def status_from_detail(detail: dict) -> dict:
 
 
 def _snapshot(job_id: int, force: bool = False) -> dict:
-    channel = detail_channel()
-    key = f"aicc:task:status:{channel}:{job_id}"
+    key = f"aicc:task:status:{job_id}"
     if force:
         cache.delete(key)
 
@@ -286,8 +277,8 @@ def _snapshot(job_id: int, force: bool = False) -> dict:
 
         def loader() -> dict:
             detail = fetch_detail(job_id)
-            # openapi 通道不单独调 getStatus，直接从详情派生
-            status = status_from_detail(detail) if channel == "openapi" else fetch_status(job_id)
+            # 不单独调 getStatus，直接从详情派生
+            status = status_from_detail(detail)
             # 任务统计属阶段二范围，暂仍走 Cookie 通道
             stats = tanyibot.get(
                 "/apiEngine/callStats/callJobFullStatsInfo",
