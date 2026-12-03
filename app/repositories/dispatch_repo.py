@@ -140,15 +140,15 @@ def enqueue_notice(notice: dict, conn=None) -> int | None:
     """
     sql = """
     INSERT INTO `dispatch_notice`
-      (`credit_code`, `company_name`, `trigger_record_id`, `trigger_phone`,
+      (`subject_key`, `subject_name`, `trigger_record_id`, `trigger_phone`,
        `assignee_open_id`, `assignee_name`, `channel`, `trigger_source`, `status`,
        `analysis_status`, `notice_date`)
     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'PENDING', 'PENDING', %s)
     ON DUPLICATE KEY UPDATE `id` = LAST_INSERT_ID(`id`)
     """
     values = (
-        notice.get("credit_code"),
-        notice.get("company_name"),
+        notice.get("subject_key"),
+        notice.get("subject_name"),
         notice.get("trigger_record_id"),
         notice.get("trigger_phone"),
         notice.get("assignee_open_id"),
@@ -683,9 +683,9 @@ def cancel_notice(record_id: str, reason: str = "") -> str | None:
 def enqueue_ai_notice(record: dict, channel: str = "feishu") -> int | None:
     """供应商未触发但 AI 判为高意向时补派单，trigger_source 记为 AI。"""
     record_id = str(record.get("record_id") or "").strip()
-    credit_code = str(record.get("credit_code") or "").strip()
-    if not record_id or not credit_code:
-        log.warning("通话 %s 缺少信用代码，无法补派单", record_id)
+    subject_key = str(record.get("subject_key") or "").strip()
+    if not record_id or not subject_key:
+        log.warning("通话 %s 缺少主体业务键，无法补派单", record_id)
         return None
     if get_notice_by_record(record_id):
         return None
@@ -696,8 +696,8 @@ def enqueue_ai_notice(record: dict, channel: str = "feishu") -> int | None:
         return None
 
     notice = {
-        "credit_code": credit_code,
-        "company_name": record.get("customer_name") or get_company_name(credit_code),
+        "subject_key": subject_key,
+        "subject_name": record.get("customer_name") or get_company_name(subject_key),
         "trigger_record_id": record_id,
         "trigger_phone": record.get("customer_phone"),
         "assignee_open_id": assignee["user_id"],

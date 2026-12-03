@@ -31,7 +31,7 @@ def persist_record(
         log.warning("跳过缺少 record_id / 号码的记录：%s", record_id or record)
         return {"saved": False, "notice_id": None}
 
-    credit_code = record.get("credit_code")
+    subject_key = record.get("subject_key")
     trigger_source = "SUPPLIER"
 
     # 派单硬闸门：空号/拒接/黑名单/勿扰不通知销售，但通话记录仍要入库留档
@@ -44,10 +44,10 @@ def persist_record(
     should_notify = False
     if notify and not block_reason:
         should_notify, _rule = intent.evaluate(record)
-        should_notify = bool(should_notify and credit_code)
+        should_notify = bool(should_notify and subject_key)
 
     # 企业名称在事务外读取：它只读、且不属于本次入库要修改的行
-    company_name = customer_repo.get_company_name(credit_code) if should_notify else None
+    company_name = customer_repo.get_company_name(subject_key) if should_notify else None
 
     conn = customer_repo.connect()
     notice_id: int | None = None
@@ -77,8 +77,8 @@ def persist_record(
 
         if assignee:
             notice = {
-                "credit_code": credit_code,
-                "company_name": company_name,
+                "subject_key": subject_key,
+                "subject_name": company_name,
                 "trigger_record_id": record_id,
                 "trigger_phone": record.get("customer_phone"),
                 "assignee_open_id": assignee["user_id"],
@@ -93,7 +93,7 @@ def persist_record(
         if record.get("asr_transcript") and not block_reason:
             lead_brief_repo.enqueue(
                 record_id,
-                credit_code,
+                subject_key,
                 record.get("intent_level_code"),
                 conn=conn,
             )
@@ -105,11 +105,11 @@ def persist_record(
     finally:
         conn.close()
 
-    if with_profile and credit_code:
+    if with_profile and subject_key:
         try:
-            customer_repo.refresh_call_aggregates(credit_code)
+            customer_repo.refresh_call_aggregates(subject_key)
         except Exception as exc:  # noqa: BLE001
-            log.warning("刷新企业档案聚合失败 credit=%s：%s", credit_code, exc)
+            log.warning("刷新企业档案聚合失败 subject=%s：%s", subject_key, exc)
 
     if notice_id:
         log.info(

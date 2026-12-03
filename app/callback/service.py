@@ -13,7 +13,7 @@ log = logging.getLogger("aicc_callback.service")
 
 RECORD_TTL_DAYS = 90
 
-_CREDIT_KEYS = ("credit_code", "creditCode", "统一社会信用代码", "信用代码")
+_SUBJECT_KEYS = ("subject_key", "credit_code", "creditCode", "统一社会信用代码", "信用代码")
 _JOB_KEYS = ("local_job_no", "localJobNo", "任务编号", "我方任务编号")
 
 
@@ -27,9 +27,9 @@ def handle_plaintext(plaintext: str) -> dict | None:
 
 def handle_event(event: CallRecordEvent) -> dict:
     """单个通话记录事件入库，返回便于日志与自检的摘要。"""
-    credit_code = _pick(event.properties, _CREDIT_KEYS)
-    if not credit_code:
-        credit_code = call_record_repo.find_credit_code_by_phone(event.customer_phone)
+    subject_key = _pick(event.properties, _SUBJECT_KEYS)
+    if not subject_key:
+        subject_key = call_record_repo.find_subject_key_by_phone(event.customer_phone)
     local_job_no = _pick(event.properties, _JOB_KEYS)
 
     call_time = event.call_time
@@ -39,7 +39,7 @@ def handle_event(event: CallRecordEvent) -> dict:
 
     row = {
         "record_id": event.record_id,
-        "credit_code": credit_code,
+        "subject_key": subject_key,
         "customer_name": event.customer_name,
         "customer_phone": event.customer_phone,
         "local_job_no": local_job_no,
@@ -70,7 +70,7 @@ def handle_event(event: CallRecordEvent) -> dict:
 
     summary = {
         "record_id": event.record_id,
-        "credit_code": credit_code,
+        "subject_key": subject_key,
         "phone": _mask_phone(event.customer_phone),
         "status": event.call_status,
         "duration": event.duration,
@@ -78,7 +78,7 @@ def handle_event(event: CallRecordEvent) -> dict:
         "transcript_lines": len(event.transcript.splitlines()) if event.transcript else 0,
     }
     log.info(
-        "通话回调入库 record_id=%s job=%s phone=%s status=%s duration=%ss intent=%s/%s credit=%s lines=%s",
+        "通话回调入库 record_id=%s job=%s phone=%s status=%s duration=%ss intent=%s/%s subject=%s lines=%s",
         event.record_id,
         event.provider_job_id or "-",
         summary["phone"],
@@ -86,7 +86,7 @@ def handle_event(event: CallRecordEvent) -> dict:
         event.duration,
         event.intent_level_tag_id,
         event.intent_level_code,
-        credit_code or "-",
+        subject_key or "-",
         summary["transcript_lines"],
     )
     return summary

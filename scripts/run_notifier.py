@@ -77,7 +77,7 @@ def send_one(notice: dict, max_retry: int) -> bool:
         # 企业名以通知队列为准，通话表不一定有
         view = {
             **record,
-            "company_name": notice.get("company_name"),
+            "subject_name": notice.get("subject_name"),
             "trigger_phone": notice.get("trigger_phone"),
         }
 
@@ -140,7 +140,7 @@ def send_dingtalk_one(notice: dict, max_retry: int) -> bool:
 
         view = {
             **record,
-            "company_name": notice.get("company_name"),
+            "subject_name": notice.get("subject_name"),
             "trigger_phone": notice.get("trigger_phone"),
         }
 
@@ -247,7 +247,7 @@ def send_analysis_one(notice: dict, max_retry: int) -> bool:
 
         view = {
             **record,
-            "company_name": notice.get("company_name"),
+            "subject_name": notice.get("subject_name"),
             "trigger_phone": notice.get("trigger_phone"),
         }
         card = build_analysis_card(view, analysis, notice)
@@ -319,10 +319,10 @@ def _send_dingtalk_analysis(notice: dict, max_retry: int) -> bool:
 
         view = {
             **record,
-            "company_name": notice.get("company_name"),
+            "subject_name": notice.get("subject_name"),
             "trigger_phone": notice.get("trigger_phone"),
         }
-        profile = customer_repo.get_profile(str(record.get("credit_code") or ""))
+        profile = customer_repo.get_profile(str(record.get("subject_key") or ""))
         description = _clip_description(
             f"{build_dingtalk_todo_description(view, notice)}\n\n"
             f"【AI 分析报告】\n"
@@ -422,7 +422,7 @@ def attach_brief_one(notice: dict, max_retry: int) -> bool:
         if not analysis:
             raise RuntimeError(f"通话 {record_id} 暂无分析结果")
 
-        profile = customer_repo.get_profile(str(record.get("credit_code") or ""))
+        profile = customer_repo.get_profile(str(record.get("subject_key") or ""))
         content = brief.build_markdown(record, analysis, profile)
         paths = brief.save_local(
             record_id,

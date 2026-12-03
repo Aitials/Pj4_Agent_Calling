@@ -214,9 +214,12 @@ def normalize_row(list_row: dict, detail: dict) -> dict:
     properties = _as_dict(detail.get("properties"))
     provider_job_id = _text(list_row.get("robotCallJobId") or detail.get("robotCallJobId"))
 
-    credit_code = _pick(properties, ("credit_code", "creditCode", "统一社会信用代码", "信用代码"))
-    if not credit_code:
-        credit_code = call_record_repo.find_credit_code_by_phone(phone)
+    subject_key = _pick(
+        properties,
+        ("subject_key", "credit_code", "creditCode", "统一社会信用代码", "信用代码"),
+    )
+    if not subject_key:
+        subject_key = call_record_repo.find_subject_key_by_phone(phone)
     local_job_no = _pick(properties, ("local_job_no", "localJobNo", "任务编号", "我方任务编号"))
     if not local_job_no:
         local_job_no = call_record_repo.get_local_job_no_by_provider_job(provider_job_id)
@@ -233,7 +236,7 @@ def normalize_row(list_row: dict, detail: dict) -> dict:
 
     return {
         "record_id": str(list_row.get("callRecordId") or detail.get("callRecordId")),
-        "credit_code": credit_code,
+        "subject_key": subject_key,
         "customer_name": _text(
             list_row.get("customerPersonName")
             or detail.get("customerPersonName")

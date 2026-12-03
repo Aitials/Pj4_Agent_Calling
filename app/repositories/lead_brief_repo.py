@@ -15,7 +15,7 @@ CLAIMABLE = ("PENDING", "RETRY")
 
 def enqueue(
     record_id: str,
-    credit_code: str | None,
+    subject_key: str | None,
     intent_code: int | None,
     conn=None,
 ) -> int | None:
@@ -24,7 +24,7 @@ def enqueue(
     传入 conn 时复用调用方事务，不提交也不关闭。
     """
     sql = (
-        "INSERT INTO `lead_brief` (`record_id`, `credit_code`, `intent_code`, `status`) "
+        "INSERT INTO `lead_brief` (`record_id`, `subject_key`, `intent_code`, `status`) "
         "VALUES (%s, %s, %s, 'PENDING') "
         "ON DUPLICATE KEY UPDATE `id` = LAST_INSERT_ID(`id`)"
     )
@@ -32,7 +32,7 @@ def enqueue(
     conn = conn or connect()
     try:
         with conn.cursor() as cur:
-            cur.execute(sql, (str(record_id), credit_code, intent_code))
+            cur.execute(sql, (str(record_id), subject_key, intent_code))
             lead_id = cur.lastrowid
             created = cur.rowcount == 1
         if own_conn:

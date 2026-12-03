@@ -238,7 +238,7 @@ def _history_text(rows: list[dict]) -> str:
 def build_customer_agent(record: dict):
     """按单通通话构造子 Agent，工具通过闭包绑定上下文，避免模型编造主键。"""
     record_id = str(record.get("record_id") or "")
-    credit_code = str(record.get("credit_code") or "")
+    subject_key = str(record.get("subject_key") or "")
     lead_brief_id = int(record.get("lead_brief_id") or 0) or None
     customer_phone = str(record.get("customer_phone") or "")
 
@@ -264,11 +264,11 @@ def build_customer_agent(record: dict):
         不要使用：本通未关联信用代码时无法查询，工具会直接说明。
         副作用：无。
         """
-        if not credit_code:
-            return "本通通话未关联企业信用代码，无企业档案可查。"
-        profile = customer_repo.get_profile(credit_code)
+        if not subject_key:
+            return "本通通话未关联主体业务键，无企业档案可查。"
+        profile = customer_repo.get_profile(subject_key)
         if not profile:
-            return f"未找到信用代码为 {credit_code} 的企业档案。"
+            return f"未找到主体业务键为 {subject_key} 的企业档案。"
         return _profile_text(profile)
 
     @tool(parse_docstring=True)
@@ -281,9 +281,9 @@ def build_customer_agent(record: dict):
         Args:
             limit: 返回条数，默认 5，范围 1-10，超出会自动收敛。
         """
-        if not credit_code:
-            return "本通通话未关联企业信用代码，无历史通话可查。"
-        rows = _fetch_history(credit_code, record_id, max(1, min(int(limit or 5), 10)))
+        if not subject_key:
+            return "本通通话未关联主体业务键，无历史通话可查。"
+        rows = _fetch_history(subject_key, record_id, max(1, min(int(limit or 5), 10)))
         return _history_text(rows)
 
     @tool(parse_docstring=True)
@@ -371,7 +371,7 @@ def build_customer_agent(record: dict):
         analysis_id = analysis_repo.save_analysis(
             lead_brief_id=lead_brief_id,
             record_id=record_id,
-            credit_code=credit_code or "UNKNOWN",
+            subject_key=subject_key or "UNKNOWN",
             customer_phone=customer_phone,
             intent_level=payload.intent_level,
             reason=payload.reason,
@@ -421,14 +421,14 @@ def build_customer_agent(record: dict):
     user_prompt = (
         f"请分析这条通话并写入分析结果：\n"
         f"record_id={record_id}\n"
-        f"credit_code={credit_code or '（无）'}\n"
+        f"subject_key={subject_key or '（无）'}\n"
         f"customer_phone={customer_phone}\n"
         f"lead_brief_id={lead_brief_id}"
     )
     return agent, user_prompt
 
 
-def _fetch_history(credit_code: str, exclude_record_id: str, limit: int) -> list[dict]:
+def _fetch_history(subject_key: str, exclude_record_id: str, limit: int) -> list[dict]:
     conn = customer_repo.connect()
     try:
         with conn.cursor() as cur:
@@ -436,9 +436,9 @@ def _fetch_history(credit_code: str, exclude_record_id: str, limit: int) -> list
                 "SELECT `record_id`, `call_time`, `call_status`, `supplier_level`, "
                 "       `intent_level_tag_id`, `intent_level_code`, `last_message` "
                 "FROM `call_record` "
-                "WHERE `credit_code` = %s AND `record_id` <> %s "
+                "WHERE `subject_key` = %s AND `record_id` <> %s "
                 "ORDER BY `call_time` DESC LIMIT %s",
-                (credit_code, exclude_record_id, limit),
+                (subject_key, exclude_record_id, limit),
             )
             return list(cur.fetchall())
     finally:

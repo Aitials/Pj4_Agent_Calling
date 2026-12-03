@@ -51,12 +51,12 @@ def _check(name: str, ok: bool, detail: str = "") -> None:
 def _record(record_id: str = "rec-1") -> dict:
     return {
         "record_id": record_id,
-        "company_name": "测试客户",
+        "subject_name": "测试客户",
         "customer_phone": "13800000000",
         "customer_name": "测试客户",
         "call_time": None,
         "duration": 30,
-        "credit_code": "91110000TEST",
+        "subject_key": "91110000TEST",
     }
 
 
@@ -67,7 +67,7 @@ def _notice(**overrides) -> dict:
         "assignee_open_id": "wot7zRQgAAJ8JsWHN8OYNC8L_3Xh03-Q",
         "assignee_name": "张三",
         "channel": "wecom",
-        "company_name": "测试客户",
+        "subject_name": "测试客户",
         "trigger_phone": "13800000000",
         "retry_count": 0,
         "analysis_retry_count": 0,

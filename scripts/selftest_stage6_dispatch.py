@@ -45,7 +45,7 @@ class _Patcher:
 def _record(record_id: str) -> dict:
     return {
         "record_id": record_id,
-        "company_name": "测试客户",
+        "subject_name": "测试客户",
         "customer_phone": "13800000000",
         "customer_name": "测试客户",
         "supplier_level": "高意向",
@@ -66,7 +66,7 @@ def _notice(**overrides) -> dict:
         "assignee_open_id": "u-1",
         "assignee_name": "张三",
         "channel": "dingtalk",
-        "company_name": "测试客户",
+        "subject_name": "测试客户",
         "trigger_phone": "13800000000",
         "retry_count": 0,
     }

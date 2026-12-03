@@ -43,7 +43,7 @@ PROFILE_COLUMNS = [
 ]
 
 CONTACT_COLUMNS = [
-    "credit_code",
+    "subject_key",
     "phone",
     "phone_type",
     "phone_source",
@@ -141,7 +141,7 @@ def _query_profiles_by_phone(phone: str, limit: int) -> list[dict]:
     sql = (
         f"SELECT {columns} "
         "FROM `customer_profile` AS p "
-        "INNER JOIN `customer_contact` AS c ON c.`credit_code` = p.`credit_code` "
+        "INNER JOIN `customer_contact` AS c ON c.`subject_key` = p.`credit_code` "
         "WHERE c.`phone` = %s OR REPLACE(c.`phone`, '-', '') = %s "
         "ORDER BY p.`created_at` DESC, p.`id` DESC "
         "LIMIT %s"
@@ -157,25 +157,25 @@ def _query_profiles_by_phone(phone: str, limit: int) -> list[dict]:
         return []
 
 
-def _fetch_contacts(credit_codes: list[str]) -> dict[str, list[dict]]:
-    """批量取这些企业的关联号码，按 credit_code 分组。"""
-    codes = [code for code in dict.fromkeys(credit_codes) if code]
-    if not codes:
+def _fetch_contacts(subject_keys: list[str]) -> dict[str, list[dict]]:
+    """批量取这些主体的关联号码，按 subject_key 分组。"""
+    keys = [key for key in dict.fromkeys(subject_keys) if key]
+    if not keys:
         return {}
 
     columns = ", ".join(f"`{col}`" for col in CONTACT_COLUMNS)
-    placeholders = ", ".join(["%s"] * len(codes))
+    placeholders = ", ".join(["%s"] * len(keys))
     sql = (
         f"SELECT {columns} "
         "FROM `customer_contact` "
-        f"WHERE `credit_code` IN ({placeholders}) "
+        f"WHERE `subject_key` IN ({placeholders}) "
         "ORDER BY `is_primary` DESC, `id`"
     )
 
     conn = connect()
     try:
         with conn, conn.cursor() as cur:
-            cur.execute(sql, tuple(codes))
+            cur.execute(sql, tuple(keys))
             rows = list(cur.fetchall())
     except pymysql.MySQLError as exc:
         _raise_query_error(exc)
@@ -183,7 +183,7 @@ def _fetch_contacts(credit_codes: list[str]) -> dict[str, list[dict]]:
 
     grouped: dict[str, list[dict]] = {}
     for row in rows:
-        grouped.setdefault(str(row.get("credit_code") or ""), []).append(row)
+        grouped.setdefault(str(row.get("subject_key") or ""), []).append(row)
     return grouped
 
 
@@ -240,7 +240,7 @@ def get_contact_guard(phone: str) -> dict | None:
         "SELECT c.`is_blacklist`, c.`block_reason`, "
         "       p.`is_blacklist` AS `profile_blacklist` "
         "FROM `customer_contact` AS c "
-        "LEFT JOIN `customer_profile` AS p ON p.`credit_code` = c.`credit_code` "
+        "LEFT JOIN `customer_profile` AS p ON p.`credit_code` = c.`subject_key` "
         "WHERE c.`phone` = %s LIMIT 1"
     )
     conn = connect()
@@ -324,10 +324,10 @@ def refresh_call_aggregates(credit_code: str) -> None:
     sql = (
         "UPDATE `customer_profile` AS p "
         "SET p.`call_times` = ("
-        "      SELECT COUNT(*) FROM `call_record` AS c WHERE c.`credit_code` = p.`credit_code`"
+        "      SELECT COUNT(*) FROM `call_record` AS c WHERE c.`subject_key` = p.`credit_code`"
         "    ), "
         "    p.`last_call_at` = ("
-        "      SELECT MAX(c.`call_time`) FROM `call_record` AS c WHERE c.`credit_code` = p.`credit_code`"
+        "      SELECT MAX(c.`call_time`) FROM `call_record` AS c WHERE c.`subject_key` = p.`credit_code`"
         "    ) "
         "WHERE p.`credit_code` = %s"
     )

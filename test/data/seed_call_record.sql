@@ -1,12 +1,12 @@
 -- 测试通话与分析任务造数（幂等，可重复执行）
--- 占位符顺序：record_id, credit_code, customer_name, customer_phone, asr_transcript, first_message, last_message
+-- 占位符顺序：record_id, subject_key, customer_name, customer_phone, asr_transcript, first_message, last_message
 INSERT INTO `call_record`
-  (`record_id`, `credit_code`, `customer_name`, `customer_phone`, `call_time`,
+  (`record_id`, `subject_key`, `customer_name`, `customer_phone`, `call_time`,
    `duration`, `call_status`, `asr_transcript`, `first_message`, `last_message`, `synced_at`)
 VALUES
   (%s, %s, %s, %s, NOW(), 60, 'ANSWERED', %s, %s, %s, NOW())
 ON DUPLICATE KEY UPDATE
-  `credit_code` = VALUES(`credit_code`),
+  `subject_key` = VALUES(`subject_key`),
   `customer_name` = VALUES(`customer_name`),
   `customer_phone` = VALUES(`customer_phone`),
   `asr_transcript` = VALUES(`asr_transcript`),
@@ -14,8 +14,8 @@ ON DUPLICATE KEY UPDATE
   `last_message` = VALUES(`last_message`),
   `synced_at` = NOW();
 
--- 占位符顺序：record_id, credit_code
-INSERT INTO `lead_brief` (`record_id`, `credit_code`, `status`, `retry_count`, `created_at`, `updated_at`)
+-- 占位符顺序：record_id, subject_key
+INSERT INTO `lead_brief` (`record_id`, `subject_key`, `status`, `retry_count`, `created_at`, `updated_at`)
 VALUES (%s, %s, 'PENDING', 0, NOW(), NOW())
 ON DUPLICATE KEY UPDATE
   `status` = 'PENDING',

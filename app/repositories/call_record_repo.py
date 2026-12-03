@@ -15,7 +15,7 @@ log = logging.getLogger("aicc_callback.repo")
 
 _COLUMNS = (
     "record_id",
-    "credit_code",
+    "subject_key",
     "customer_name",
     "customer_phone",
     "local_job_no",
@@ -48,7 +48,7 @@ _JSON_COLUMNS = {"properties", "dynamic_properties", "raw_json"}
 # 外部报文可能超长，按表结构长度截断，避免严格模式写入失败
 _MAX_LENGTHS = {
     "record_id": 64,
-    "credit_code": 32,
+    "subject_key": 32,
     "customer_name": 128,
     "customer_phone": 32,
     "local_job_no": 32,
@@ -69,7 +69,7 @@ _UPSERT_SQL = f"""
 INSERT INTO `call_record` ({", ".join(f"`{c}`" for c in _COLUMNS)})
 VALUES ({", ".join(["%s"] * len(_COLUMNS))})
 ON DUPLICATE KEY UPDATE
-  `credit_code` = COALESCE(VALUES(`credit_code`), `credit_code`),
+  `subject_key` = COALESCE(VALUES(`subject_key`), `subject_key`),
   `customer_name` = COALESCE(NULLIF(VALUES(`customer_name`), ''), `customer_name`),
   `customer_phone` = VALUES(`customer_phone`),
   `local_job_no` = COALESCE(NULLIF(VALUES(`local_job_no`), ''), `local_job_no`),
@@ -107,13 +107,16 @@ def normalize_phone(phone: str) -> str:
     return text.strip()
 
 
-def find_credit_code_by_phone(phone: str) -> str | None:
-    """按号码反查企业信用代码；查不到返回 None。"""
+def find_subject_key_by_phone(phone: str) -> str | None:
+    """按号码反查主体业务键；查不到返回 None。
+
+    阶段二保持单条返回；号码一对多匹配与待关联逻辑在阶段三改造。
+    """
     compact = normalize_phone(phone)
     if not compact:
         return None
     sql = (
-        "SELECT `credit_code` FROM `customer_contact` "
+        "SELECT `subject_key` FROM `customer_contact` "
         "WHERE `phone` = %s "
         "   OR REPLACE(REPLACE(REPLACE(`phone`, '-', ''), ' ', ''), '　', '') = %s "
         "ORDER BY `is_primary` DESC, `id` "
@@ -124,9 +127,9 @@ def find_credit_code_by_phone(phone: str) -> str | None:
         with conn, conn.cursor() as cur:
             cur.execute(sql, (phone, compact))
             row = cur.fetchone()
-            return str(row["credit_code"]) if row and row.get("credit_code") else None
+            return str(row["subject_key"]) if row and row.get("subject_key") else None
     except pymysql.MySQLError as exc:
-        log.warning("按号码反查企业失败：%s", exc)
+        log.warning("按号码反查主体失败：%s", exc)
         return None
 
 

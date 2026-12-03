@@ -4,7 +4,7 @@
     1. 读取 Excel → 校验表头 → 构造批次号
     2. 逐行解析企业字段 + 拆分电话号码（有效手机号/更多电话）
     3. 规范化号码（去空格、去 +86、识别手机号/固话/400 号）
-    4. 归并：企业按 credit_code upsert；号码按 phone upsert，冲突归 conflict_count
+    4. 归并：企业按 credit_code upsert；号码按 (subject_key, phone) upsert，冲突归 conflict_count
     5. 写入 import_batch 并更新统计；向终端打印完整结果
 
 用法（直接运行后按提示粘贴 Excel 路径，支持把文件拖进终端）：
@@ -195,7 +195,7 @@ ON DUPLICATE KEY UPDATE
 
 UPSERT_CONTACT = """
 INSERT INTO customer_contact (
-    credit_code, phone, phone_type, phone_source,
+    subject_key, phone, phone_type, phone_source,
     contact_name, is_primary, source_channel, import_batch_no
 ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
 ON DUPLICATE KEY UPDATE
@@ -208,13 +208,14 @@ ON DUPLICATE KEY UPDATE
 INSERT_BATCH = """
 INSERT INTO import_batch (
     batch_no, source_channel, file_name,
-    total_rows, company_count, contact_count,
+    total_rows, subject_count, subject_type, contact_count,
     duplicated_count, invalid_count, conflict_count,
     operator, status
-) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
 ON DUPLICATE KEY UPDATE
     total_rows       = VALUES(total_rows),
-    company_count    = VALUES(company_count),
+    subject_count    = VALUES(subject_count),
+    subject_type     = VALUES(subject_type),
     contact_count    = VALUES(contact_count),
     duplicated_count = VALUES(duplicated_count),
     invalid_count    = VALUES(invalid_count),
@@ -365,8 +366,8 @@ def main() -> int:
 
     try:
         cur = conn.cursor()
-        cur.execute("SELECT credit_code, phone FROM customer_contact")
-        # 库内号码 → 所属 credit_code
+        cur.execute("SELECT subject_key, phone FROM customer_contact")
+        # 库内号码 → 所属 subject_key
         db_phone_owner: dict[str, str] = {p: c for c, p in cur.fetchall()}
         cur.close()
     except pymysql.MySQLError as exc:
@@ -457,7 +458,7 @@ def main() -> int:
         # import_batch 先插（RUNNING）
         cur.execute(INSERT_BATCH, (
             batch_no, "QICHACHA", xlsx_path.name,
-            total_rows, company_count, 0,  # contact_count 先写 0，后面改
+            total_rows, company_count, "ENTERPRISE", 0,  # contact_count 先写 0，后面改
             0, len(invalid_rows), conflict_count,  # duplicated_count 一期不单独算
             args.operator, "RUNNING",
         ))
@@ -476,7 +477,7 @@ def main() -> int:
         # 更新 contact_count 冗余字段
         cur.execute(
             "UPDATE customer_profile p "
-            "SET contact_count = (SELECT COUNT(*) FROM customer_contact c WHERE c.credit_code = p.credit_code) "
+            "SET contact_count = (SELECT COUNT(*) FROM customer_contact c WHERE c.subject_key = p.credit_code) "
             "WHERE p.credit_code IN (" + ",".join(["%s"] * len(file_credit_codes)) + ")",
             tuple(file_credit_codes),
         )

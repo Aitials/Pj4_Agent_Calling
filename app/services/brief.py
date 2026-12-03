@@ -44,7 +44,7 @@ def build_markdown(record: dict, analysis: dict, profile: dict | None) -> str:
         "",
         "## 一、客户与企业",
         f"- 企业名称：{company}",
-        f"- 统一社会信用代码：{_text((profile or {}).get('credit_code') or record.get('credit_code'))}",
+        f"- 统一社会信用代码：{_text((profile or {}).get('credit_code') or record.get('subject_key'))}",
         f"- 法定代表人：{_text((profile or {}).get('legal_person'), '未公示')}",
         f"- 行业：{_text((profile or {}).get('industry'))}",
         f"- 所在地区：{_text((profile or {}).get('region'))}",
@@ -142,7 +142,7 @@ def company_of(record: dict, profile: dict | None) -> str:
 def _company(record: dict, profile: dict | None) -> str:
     return (
         _text((profile or {}).get("company_name"), "")
-        or str(record.get("company_name") or "").strip()
+        or str(record.get("subject_name") or "").strip()
         or str(record.get("customer_name") or "").strip()
         or str(record.get("customer_phone") or "").strip()
         or "未知客户"

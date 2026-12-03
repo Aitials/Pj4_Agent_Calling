@@ -68,9 +68,9 @@ def ensure_company(cur: pymysql.cursors.Cursor) -> str:
     )
     cur.execute(
         """INSERT INTO customer_contact
-           (credit_code, phone, phone_type, phone_source, contact_name, is_primary, source_channel)
+           (subject_key, phone, phone_type, phone_source, contact_name, is_primary, source_channel)
            VALUES (%s, %s, %s, %s, %s, %s, %s)
-           ON DUPLICATE KEY UPDATE credit_code=VALUES(credit_code), contact_name=VALUES(contact_name)""",
+           ON DUPLICATE KEY UPDATE subject_key=VALUES(subject_key), contact_name=VALUES(contact_name)""",
         (TEST_CREDIT_CODE, TEST_PHONE, "MOBILE", "MANUAL", "测试联系人", 1, "MANUAL"),
     )
     return TEST_CREDIT_CODE

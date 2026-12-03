@@ -69,7 +69,7 @@ def build_high_intent_card(record: dict, notice: dict, task_guid: str | None = N
 
 def _company_or_phone(record: dict) -> str:
     return (
-        str(record.get("company_name") or "").strip()
+        str(record.get("subject_name") or "").strip()
         or str(record.get("customer_name") or "").strip()
         or str(record.get("customer_phone") or "").strip()
         or str(record.get("trigger_phone") or "").strip()

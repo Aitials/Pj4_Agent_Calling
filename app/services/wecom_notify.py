@@ -60,7 +60,7 @@ async def _load_record(notice: dict) -> dict:
         raise RuntimeError(f"通话记录 {notice.get('trigger_record_id')} 不存在")
     return {
         **record,
-        "company_name": notice.get("company_name"),
+        "subject_name": notice.get("subject_name"),
         "trigger_phone": notice.get("trigger_phone"),
     }
 
@@ -153,7 +153,7 @@ async def send_analysis(channel, notice: dict, max_retry: int) -> bool:
             raise RuntimeError("通话暂无分析结果")
 
         profile = await asyncio.to_thread(
-            customer_repo.get_profile, str(view.get("credit_code") or "")
+            customer_repo.get_profile, str(view.get("subject_key") or "")
         )
         plain = await asyncio.to_thread(brief.build_plain_text, view, analysis, profile)
         block = build_wecom_analysis_summary(view, analysis, notice)

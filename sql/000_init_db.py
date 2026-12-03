@@ -31,14 +31,15 @@ SQL_DIR = PROJECT_ROOT / "sql"
 SEED_SECTIONS: list[tuple[str, str, str]] = [
     ("import_batch", "导入批次 1 条", r"""
 INSERT INTO `import_batch`
-  (`batch_no`, `source_channel`, `file_name`, `total_rows`, `company_count`, `contact_count`,
-   `duplicated_count`, `invalid_count`, `conflict_count`, `blacklist_count`,
+  (`batch_no`, `source_channel`, `file_name`, `total_rows`, `subject_count`, `subject_type`,
+   `contact_count`, `duplicated_count`, `invalid_count`, `conflict_count`, `blacklist_count`,
    `error_file`, `operator`, `status`, `created_at`)
 VALUES
-  ('IMP20261116-01', 'QICHACHA', 'qichacha_20261116.xlsx', 3, 3, 4, 0, 0, 0, 0,
+  ('IMP20261116-01', 'QICHACHA', 'qichacha_20261116.xlsx', 3, 3, 'ENTERPRISE', 4, 0, 0, 0, 0,
    NULL, '壕z', 'SUCCESS', '2026-11-16 09:30:00')
 ON DUPLICATE KEY UPDATE
-  `company_count` = VALUES(`company_count`),
+  `subject_count` = VALUES(`subject_count`),
+  `subject_type` = VALUES(`subject_type`),
   `contact_count` = VALUES(`contact_count`),
   `status` = VALUES(`status`);
 """),
@@ -73,7 +74,7 @@ ON DUPLICATE KEY UPDATE
 """),
     ("customer_contact", "联系人号码 4 条（企业 A 两个号码）", r"""
 INSERT INTO `customer_contact`
-  (`credit_code`, `phone`, `phone_type`, `contact_name`, `is_primary`, `is_blacklist`,
+  (`subject_key`, `phone`, `phone_type`, `contact_name`, `is_primary`, `is_blacklist`,
    `block_reason`, `call_times`, `last_call_at`, `last_call_status`, `ai_intent_level`,
    `source_channel`, `import_batch_no`)
 VALUES
@@ -86,7 +87,7 @@ VALUES
   ('91330106MA2TST001C', '13700000003', 'MOBILE', '王芳', 1, 0,
    'EMPTY_NUMBER', 1, '2026-11-16 10:24:00', 'INVALID', 'INVALID', 'QICHACHA', 'IMP20261116-01')
 ON DUPLICATE KEY UPDATE
-  `credit_code` = VALUES(`credit_code`),
+  `subject_key` = VALUES(`subject_key`),
   `phone_type` = VALUES(`phone_type`),
   `contact_name` = VALUES(`contact_name`),
   `is_primary` = VALUES(`is_primary`),
@@ -114,7 +115,7 @@ ON DUPLICATE KEY UPDATE
 """),
     ("call_record", "通话记录 3 通（对应 3 家企业）", r"""
 INSERT INTO `call_record`
-  (`record_id`, `credit_code`, `customer_phone`, `local_job_no`, `provider_job_id`,
+  (`record_id`, `subject_key`, `customer_phone`, `local_job_no`, `provider_job_id`,
    `call_time`, `duration`, `call_status`, `status_raw`, `supplier_level`,
    `record_url`, `asr_transcript`, `first_message`, `last_message`, `synced_at`)
 VALUES
@@ -147,7 +148,7 @@ ON DUPLICATE KEY UPDATE
 """),
     ("agent_analysis", "AI 分析 3 条（每通一条）", r"""
 INSERT INTO `agent_analysis`
-  (`record_id`, `credit_code`, `customer_phone`, `intent_level`, `reason`, `quote`,
+  (`record_id`, `subject_key`, `customer_phone`, `intent_level`, `reason`, `quote`,
    `demand`, `budget`, `objection`, `blocked`, `block_reason`, `suggestion`,
    `best_follow_at`, `supplier_level`, `level_consistent`, `model`, `analyzed_at`)
 VALUES
@@ -180,7 +181,7 @@ ON DUPLICATE KEY UPDATE
 """),
     ("dispatch_notice", "销售通知 2 条（空号不通知）", r"""
 INSERT INTO `dispatch_notice`
-  (`credit_code`, `company_name`, `trigger_record_id`, `trigger_phone`,
+  (`subject_key`, `subject_name`, `trigger_record_id`, `trigger_phone`,
    `assignee_open_id`, `assignee_name`, `feishu_task_guid`, `card_message_id`,
    `trigger_source`, `status`, `error_msg`, `sent_at`, `created_at`)
 VALUES
@@ -193,7 +194,7 @@ VALUES
    'task-demo-0002', 'om_demo_card_0002', 'AI', 'SENT', NULL,
    '2026-11-16 10:26:00', '2026-11-16 10:26:00')
 ON DUPLICATE KEY UPDATE
-  `company_name` = VALUES(`company_name`),
+  `subject_name` = VALUES(`subject_name`),
   `trigger_record_id` = VALUES(`trigger_record_id`),
   `feishu_task_guid` = VALUES(`feishu_task_guid`),
   `status` = VALUES(`status`),

@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS `agent_analysis` (
   `lead_brief_id`     BIGINT UNSIGNED DEFAULT NULL            COMMENT '关联 lead_brief.id',
   `version`          INT UNSIGNED    NOT NULL DEFAULT 1       COMMENT '同一条通话的分析版本号',
   `record_id`        VARCHAR(64)     NOT NULL                COMMENT '关联 call_record.record_id',
-  `credit_code`      VARCHAR(32)     NOT NULL                COMMENT '所属企业信用代码',
+  `subject_key`      VARCHAR(32)     DEFAULT NULL            COMMENT '所属主体业务键（企业版=统一社会信用代码）',
   `customer_phone`   VARCHAR(32)     NOT NULL                COMMENT '被叫号码',
   `intent_level`     VARCHAR(16)     NOT NULL                COMMENT '意向等级：HIGH/MEDIUM/LOW/INVALID',
   `reason`           VARCHAR(512)    DEFAULT NULL            COMMENT '意向等级判定理由',
@@ -40,6 +40,6 @@ CREATE TABLE IF NOT EXISTS `agent_analysis` (
   UNIQUE KEY `uk_record_version` (`record_id`, `version`),
   KEY `idx_lead_brief_id` (`lead_brief_id`),
   KEY `idx_intent` (`intent_level`),
-  KEY `idx_credit` (`credit_code`),
+  KEY `idx_subject` (`subject_key`),
   KEY `idx_analyzed_at` (`analyzed_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='AI 分析结果表';

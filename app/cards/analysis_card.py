@@ -104,7 +104,7 @@ def _intent(value: Any) -> str:
 
 def _company_or_phone(record: dict) -> str:
     return (
-        str(record.get("company_name") or "").strip()
+        str(record.get("subject_name") or "").strip()
         or str(record.get("customer_name") or "").strip()
         or str(record.get("customer_phone") or "").strip()
         or "未知客户"

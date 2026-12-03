@@ -8,7 +8,7 @@
 
 执行内容：
     1. 补齐缺失字段（intent_level_tag_id / hangup_by / chat_round / properties 等）
-    2. 放宽 credit_code 约束、扩展 supplier_level、把 asr_transcript 改为 MEDIUMTEXT
+    2. 放宽 subject_key 约束、扩展 supplier_level、把 asr_transcript 改为 MEDIUMTEXT
     3. 补建 (provider_job_id, call_time) 索引
 
 只增不删，不修改已有数据。
@@ -51,15 +51,15 @@ NEW_COLUMNS: dict[str, str] = {
     "record_expire_at": "DATE DEFAULT NULL COMMENT '录音预计过期日期，用于提醒转存'",
     "properties": (
         "JSON DEFAULT NULL COMMENT "
-        "'导入时回传的自定义变量，建议含 credit_code/local_job_no'"
+        "'导入时回传的自定义变量，建议含 subject_key/local_job_no'"
     ),
     "dynamic_properties": "JSON DEFAULT NULL COMMENT '通话过程中收集的动态变量'",
 }
 
 # 需要调整定义的已有字段
 MODIFY_COLUMNS: dict[str, str] = {
-    "credit_code": (
-        "VARCHAR(32) DEFAULT NULL COMMENT '所属企业信用代码；号码未匹配到企业时为空'"
+    "subject_key": (
+        "VARCHAR(32) DEFAULT NULL COMMENT '所属主体业务键（企业版=统一社会信用代码）；号码未匹配到主体时为空'"
     ),
     "supplier_level": (
         "VARCHAR(64) DEFAULT NULL COMMENT '一知意向标签名称快照，仅供展示'"
