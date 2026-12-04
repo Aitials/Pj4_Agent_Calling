@@ -16,7 +16,7 @@ import time
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from app.repositories.customer_repo import connect  # noqa: E402
+from app.db.mysql import connect  # noqa: E402
 from app.services import call_record_sync  # noqa: E402
 
 log = logging.getLogger("run_sync")

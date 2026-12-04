@@ -15,7 +15,7 @@ import logging
 
 import pymysql
 
-from app.repositories.customer_repo import DatabaseError, connect
+from app.db.mysql import DatabaseError, connect
 
 log = logging.getLogger("wecom_user_repo")
 

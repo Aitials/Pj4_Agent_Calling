@@ -31,11 +31,10 @@ from app.core.textfmt import clip_bytes
 from app.repositories import (
     analysis_repo,
     call_record_repo,
-    customer_repo,
     dispatch_repo,
     wecom_user_repo,
 )
-from app.services import brief
+from app.services import brief, profile_service
 
 log = logging.getLogger("wecom_notify")
 
@@ -153,7 +152,7 @@ async def send_analysis(channel, notice: dict, max_retry: int) -> bool:
             raise RuntimeError("通话暂无分析结果")
 
         profile = await asyncio.to_thread(
-            customer_repo.get_profile, str(view.get("subject_key") or "")
+            profile_service.get_profile, str(view.get("subject_key") or "")
         )
         plain = await asyncio.to_thread(brief.build_plain_text, view, analysis, profile)
         block = build_wecom_analysis_summary(view, analysis, notice)

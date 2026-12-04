@@ -12,7 +12,7 @@ from langchain_core.tools import tool
 
 from app.clients import dingtalk_api
 from app.repositories import dispatch_repo
-from app.repositories.customer_repo import DatabaseError
+from app.db.mysql import DatabaseError
 
 
 def _parse_due(text: str) -> int | None:

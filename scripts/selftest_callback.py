@@ -31,6 +31,7 @@ from app.callback.crypto import CallbackCrypto  # noqa: E402
 from app.callback.server import CALLBACK_PATH, app  # noqa: E402
 from app.core.config import get_env  # noqa: E402
 from app.repositories import call_record_repo  # noqa: E402
+from app.services import ingest as ingest_service  # noqa: E402
 
 OK = "\033[32m✓\033[0m"
 NG = "\033[31m✗\033[0m"
@@ -127,7 +128,7 @@ def main() -> int:
 
     original = call_record_repo.upsert_call_record
     if not args.db:
-        callback_service.call_record_repo.upsert_call_record = fake_upsert
+        ingest_service.call_record_repo.upsert_call_record = fake_upsert
     try:
         body = f"<xml><Encrypt><![CDATA[{encrypt}]]></Encrypt></xml>"
         r = client.post(
@@ -137,7 +138,7 @@ def main() -> int:
             headers={"Content-Type": "text/plain"},
         )
     finally:
-        callback_service.call_record_repo.upsert_call_record = original
+        ingest_service.call_record_repo.upsert_call_record = original
 
     check("HTTP 200", r.status_code == 200, f"status={r.status_code}")
     check("响应体为 success", r.text.strip() == "success", repr(r.text[:40]))
@@ -161,7 +162,7 @@ def main() -> int:
 
     print("\n== 3. 幂等与防重放 ==")
     calls: list[str] = []
-    callback_service.call_record_repo.upsert_call_record = (
+    ingest_service.call_record_repo.upsert_call_record = (
         lambda r, conn=None: calls.append(r.get("record_id"))
     )
     try:
@@ -172,14 +173,14 @@ def main() -> int:
             content=f"<xml><Encrypt><![CDATA[{encrypt}]]></Encrypt></xml>".encode(),
         )
     finally:
-        callback_service.call_record_repo.upsert_call_record = original
+        ingest_service.call_record_repo.upsert_call_record = original
     check("重复 nonce 仍返回 success", r2.status_code == 200 and r2.text.strip() == "success")
     check("重复 nonce 不重复入库", calls == [], str(calls))
 
     # 新 nonce、同一 record_id：验签通过，走 upsert 幂等
     nonce_retry = "selftest-retry"
     sig_retry = crypto.signature(ts, nonce_retry, encrypt)
-    callback_service.call_record_repo.upsert_call_record = (
+    ingest_service.call_record_repo.upsert_call_record = (
         lambda r, conn=None: calls.append(r.get("record_id"))
     )
     try:
@@ -189,7 +190,7 @@ def main() -> int:
             content=f"<xml><Encrypt><![CDATA[{encrypt}]]></Encrypt></xml>".encode(),
         )
     finally:
-        callback_service.call_record_repo.upsert_call_record = original
+        ingest_service.call_record_repo.upsert_call_record = original
     check("新 nonce 重复推送仍返回 success", r6.status_code == 200 and r6.text.strip() == "success")
     check("同一 record_id 走 upsert（非 insert）", calls == [record_id], str(calls))
 

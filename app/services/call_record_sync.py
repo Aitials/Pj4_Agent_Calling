@@ -13,9 +13,8 @@ from typing import Any
 from app.callback.parsers import _build_transcript
 from app.clients import aicc_call_record, tanyibot
 from app.core.aicc_enums import ENDED_TASK_STATUSES, normalize_call_status
-from app.core.ids import is_subject_key
 from app.repositories import call_record_repo, sync_log_repo
-from app.services import ingest
+from app.services import ingest, subject_link
 from app.tools import aicc_task_status
 
 log = logging.getLogger("call_record_sync")
@@ -216,10 +215,12 @@ def normalize_row(list_row: dict, detail: dict) -> dict:
     provider_job_id = _text(list_row.get("robotCallJobId") or detail.get("robotCallJobId"))
 
     candidate = _pick(properties, ("subject_key",))
-    subject_key = candidate if is_subject_key(candidate) else None
-    if not subject_key:
-        # PHASE3_TEMPORARY：号码一对多匹配在阶段三改为返回全部主体并进入待关联
-        subject_key = call_record_repo.find_subject_key_by_phone(phone)
+    subject_key, link_status, link_note = subject_link.resolve(
+        properties, phone, provider_job_id
+    )
+    if candidate and not subject_key and link_status == subject_link.UNLINKED:
+        # 属性里有明确 ID 但格式不是 UUID，按未关联处理并留痕
+        link_note = f"回调主体 ID 非法：{candidate[:64]}"
     local_job_no = _pick(properties, ("local_job_no", "localJobNo", "任务编号", "我方任务编号"))
     if not local_job_no:
         local_job_no = call_record_repo.get_local_job_no_by_provider_job(provider_job_id)
@@ -237,6 +238,8 @@ def normalize_row(list_row: dict, detail: dict) -> dict:
     return {
         "record_id": str(list_row.get("callRecordId") or detail.get("callRecordId")),
         "subject_key": subject_key,
+        "subject_link_status": link_status,
+        "subject_link_note": link_note,
         "customer_name": _text(
             list_row.get("customerPersonName")
             or detail.get("customerPersonName")

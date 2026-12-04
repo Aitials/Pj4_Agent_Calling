@@ -243,7 +243,7 @@ def test_dingtalk_analysis() -> None:
                 "customer_needs": ["报价单"],
             },
         )
-        p.set(run_notifier.customer_repo, "get_profile", lambda code: {})
+        p.set(run_notifier.profile_service, "get_profile", lambda code: {})
         p.set(run_notifier.dingtalk_api, "union_id", lambda uid: "union-1")
         p.set(
             run_notifier.dingtalk_api,
@@ -318,7 +318,7 @@ def test_dingtalk_analysis_update_failure() -> None:
             "get_current",
             lambda rid: {"id": 5, "intent_level": "HIGH", "reason": "要报价"},
         )
-        p.set(run_notifier.customer_repo, "get_profile", lambda code: {})
+        p.set(run_notifier.profile_service, "get_profile", lambda code: {})
         p.set(run_notifier.dingtalk_api, "union_id", lambda uid: "union-1")
 
         def _boom(*args, **kwargs):

@@ -6,7 +6,7 @@ import json
 
 import pymysql
 
-from app.repositories.customer_repo import DatabaseError, connect
+from app.db.mysql import DatabaseError, connect
 
 MEMBER_COLUMNS = ["open_id", "union_id", "name", "en_name", "department_names", "is_deleted"]
 

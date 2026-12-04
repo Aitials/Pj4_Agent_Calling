@@ -8,7 +8,7 @@ from typing import Any
 
 import pymysql
 
-from app.repositories.customer_repo import connect
+from app.db.mysql import connect
 
 log = logging.getLogger("analysis_repo")
 

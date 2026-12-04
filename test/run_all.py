@@ -24,6 +24,8 @@ from test import (
     test_fast,
     test_integration,
     test_migration_mixed,
+    test_phase3,
+    test_phase3_db,
     test_wecom_cards,
     test_wecom_identity,
 )
@@ -39,12 +41,16 @@ SUITES: dict[str, list[type[unittest.TestCase]]] = {
         test_wecom_identity.AccessTokenTest,
         test_wecom_cards.WecomCardBuilderTest,
         test_wecom_cards.WecomCardParsingTest,
+        test_phase3.AdapterContractTest,
+        test_phase3.SubjectLinkTest,
+        test_phase3.SubjectPropagationTest,
     ],
     "db": [
         test_db.DbSchemaTest,
         test_db.SeedDataTest,
         test_db.CleanupTest,
         test_migration_mixed.MixedStateMigrationsTest,
+        test_phase3_db.Phase3DbTest,
     ],
     "integration": [
         test_integration.PipelineOnceTest,

@@ -6,15 +6,12 @@ import logging
 from datetime import datetime, timedelta
 
 from app.callback.parsers import CallRecordEvent, parse_payload
-from app.core.ids import is_subject_key
-from app.repositories import call_record_repo
-from app.services import ingest
+from app.services import ingest, subject_link
 
 log = logging.getLogger("aicc_callback.service")
 
 RECORD_TTL_DAYS = 90
 
-_SUBJECT_KEYS = ("subject_key",)
 _JOB_KEYS = ("local_job_no", "localJobNo", "任务编号", "我方任务编号")
 
 
@@ -28,12 +25,10 @@ def handle_plaintext(plaintext: str) -> dict | None:
 
 def handle_event(event: CallRecordEvent) -> dict:
     """单个通话记录事件入库，返回便于日志与自检的摘要。"""
-    candidate = _pick(event.properties, _SUBJECT_KEYS)
-    subject_key = candidate if is_subject_key(candidate) else None
-    if not subject_key:
-        # PHASE3_TEMPORARY：号码一对多匹配在阶段三改为返回全部主体并进入待关联
-        subject_key = call_record_repo.find_subject_key_by_phone(event.customer_phone)
     local_job_no = _pick(event.properties, _JOB_KEYS)
+    subject_key, link_status, link_note = subject_link.resolve(
+        event.properties, event.customer_phone, event.provider_job_id
+    )
 
     call_time = event.call_time
     if call_time is None:
@@ -43,6 +38,8 @@ def handle_event(event: CallRecordEvent) -> dict:
     row = {
         "record_id": event.record_id,
         "subject_key": subject_key,
+        "subject_link_status": link_status,
+        "subject_link_note": link_note,
         "customer_name": event.customer_name,
         "customer_phone": event.customer_phone,
         "local_job_no": local_job_no,
@@ -74,6 +71,7 @@ def handle_event(event: CallRecordEvent) -> dict:
     summary = {
         "record_id": event.record_id,
         "subject_key": subject_key,
+        "subject_link_status": link_status,
         "phone": _mask_phone(event.customer_phone),
         "status": event.call_status,
         "duration": event.duration,

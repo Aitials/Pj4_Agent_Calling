@@ -9,13 +9,15 @@ from typing import Any
 
 import pymysql
 
-from app.repositories.customer_repo import connect
+from app.db.mysql import connect
 
 log = logging.getLogger("aicc_callback.repo")
 
 _COLUMNS = (
     "record_id",
     "subject_key",
+    "subject_link_status",
+    "subject_link_note",
     "customer_name",
     "customer_phone",
     "local_job_no",
@@ -49,6 +51,8 @@ _JSON_COLUMNS = {"properties", "dynamic_properties", "raw_json"}
 _MAX_LENGTHS = {
     "record_id": 64,
     "subject_key": 36,
+    "subject_link_status": 16,
+    "subject_link_note": 255,
     "customer_name": 128,
     "customer_phone": 32,
     "local_job_no": 32,
@@ -70,6 +74,8 @@ INSERT INTO `call_record` ({", ".join(f"`{c}`" for c in _COLUMNS)})
 VALUES ({", ".join(["%s"] * len(_COLUMNS))})
 ON DUPLICATE KEY UPDATE
   `subject_key` = COALESCE(VALUES(`subject_key`), `subject_key`),
+  `subject_link_status` = VALUES(`subject_link_status`),
+  `subject_link_note` = VALUES(`subject_link_note`),
   `customer_name` = COALESCE(NULLIF(VALUES(`customer_name`), ''), `customer_name`),
   `customer_phone` = VALUES(`customer_phone`),
   `local_job_no` = COALESCE(NULLIF(VALUES(`local_job_no`), ''), `local_job_no`),
@@ -101,37 +107,72 @@ ON DUPLICATE KEY UPDATE
 
 def normalize_phone(phone: str) -> str:
     """去掉空格、横线与全角空格，便于号码精确匹配。"""
-    text = str(phone or "")
-    for ch in (" ", "\t", "\u3000", "-", "－"):
-        text = text.replace(ch, "")
-    return text.strip()
+    from app.core.phone import normalize_phone as _normalize
+
+    return _normalize(phone)
 
 
-def find_subject_key_by_phone(phone: str) -> str | None:
-    """按号码反查主体业务键；查不到返回 None。
+def find_subject_keys_by_phone(phone: str) -> list[str]:
+    """按号码反查全部主体业务键，保持稳定顺序。
 
-    PHASE3_TEMPORARY：当前 ORDER BY ... LIMIT 1，阶段三改为返回全部主体，
-    多个匹配时进入待关联，禁止随机取第一条。
+    0 个表示未关联；1 个可自动关联；多个必须进入待关联，禁止随机取第一条。
     """
     compact = normalize_phone(phone)
     if not compact:
-        return None
+        return []
     sql = (
-        "SELECT `subject_key` FROM `customer_contact` "
+        "SELECT DISTINCT `subject_key` FROM `customer_contact` "
         "WHERE `phone` = %s "
         "   OR REPLACE(REPLACE(REPLACE(`phone`, '-', ''), ' ', ''), '　', '') = %s "
-        "ORDER BY `is_primary` DESC, `id` "
-        "LIMIT 1"
+        "ORDER BY `subject_key`"
     )
     conn = connect()
     try:
         with conn, conn.cursor() as cur:
             cur.execute(sql, (phone, compact))
-            row = cur.fetchone()
-            return str(row["subject_key"]) if row and row.get("subject_key") else None
+            return [
+                str(row["subject_key"])
+                for row in cur.fetchall()
+                if row.get("subject_key")
+            ]
     except pymysql.MySQLError as exc:
         log.warning("按号码反查主体失败：%s", exc)
-        return None
+        return []
+
+
+def find_subject_key_by_phone(phone: str) -> str | None:
+    """兼容旧调用：只返回第一个主体。
+
+    新代码必须使用 find_subject_keys_by_phone，并在多个主体时进入待关联。
+    """
+    keys = find_subject_keys_by_phone(phone)
+    return keys[0] if len(keys) == 1 else None
+
+
+def list_subject_history(
+    subject_key: str, exclude_record_id: str, limit: int = 5
+) -> list[dict]:
+    """查某主体最近的历史通话（不含指定记录）。"""
+    key = str(subject_key or "").strip()
+    if not key:
+        return []
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT `record_id`, `call_time`, `call_status`, `supplier_level`, "
+                "       `intent_level_tag_id`, `intent_level_code`, `last_message` "
+                "FROM `call_record` "
+                "WHERE `subject_key` = %s AND `record_id` <> %s "
+                "ORDER BY `call_time` DESC LIMIT %s",
+                (key, exclude_record_id, max(1, min(int(limit or 5), 10))),
+            )
+            return list(cur.fetchall())
+    except pymysql.MySQLError as exc:
+        log.warning("查询主体历史通话失败 subject=%s：%s", key, exc)
+        return []
+    finally:
+        conn.close()
 
 
 def _serialize(column: str, value: Any) -> Any:

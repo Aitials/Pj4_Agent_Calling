@@ -9,9 +9,16 @@ from __future__ import annotations
 import logging
 from datetime import date
 
+from app.core import blocklist
 from app.core.config import CHANNEL
-from app.repositories import call_record_repo, customer_repo, dispatch_repo, lead_brief_repo
-from app.services import intent
+from app.db.mysql import connect
+from app.repositories import (
+    call_record_repo,
+    contact_repo,
+    dispatch_repo,
+    lead_brief_repo,
+)
+from app.services import intent, profile_service, subject_link
 
 log = logging.getLogger("ingest")
 
@@ -32,33 +39,39 @@ def persist_record(
         return {"saved": False, "notice_id": None}
 
     subject_key = record.get("subject_key")
+    link_status, link_note = subject_link.status_for_record(record)
     trigger_source = "SUPPLIER"
 
     # 派单硬闸门：空号/拒接/黑名单/勿扰不通知销售，但通话记录仍要入库留档
     block_reason = intent.check_block(
-        record, customer_repo.get_contact_guard(record.get("customer_phone"))
+        record, blocklist.check_guard(record.get("customer_phone"), subject_key)
     )
     if block_reason:
         log.info("通话 %s 命中阻断(%s)，跳过派单", record_id, block_reason)
+    if link_status != subject_link.LINKED:
+        log.info("通话 %s 主体状态 %s（%s），跳过派单与分析", record_id, link_status, link_note)
 
     should_notify = False
-    if notify and not block_reason:
+    if notify and not block_reason and link_status == subject_link.LINKED:
         should_notify, _rule = intent.evaluate(record)
         should_notify = bool(should_notify and subject_key)
 
     # 企业名称在事务外读取：它只读、且不属于本次入库要修改的行
-    company_name = customer_repo.get_subject_name(subject_key) if should_notify else None
+    company_name = profile_service.get_subject_name(subject_key) if should_notify else None
 
-    conn = customer_repo.connect()
+    conn = connect()
+    payload = dict(record)
+    payload["subject_link_status"] = link_status
+    payload["subject_link_note"] = link_note
     notice_id: int | None = None
     assignee = None
     try:
         conn.begin()
-        call_record_repo.upsert_call_record(record, conn=conn)
+        call_record_repo.upsert_call_record(payload, conn=conn)
 
         writeback_reason = intent.contact_block_reason(block_reason or "")
         if writeback_reason:
-            customer_repo.mark_contact_blocked(
+            contact_repo.mark_blocked(
                 record.get("customer_phone"), writeback_reason, conn=conn
             )
 
@@ -89,8 +102,13 @@ def persist_record(
             }
             notice_id = dispatch_repo.enqueue_notice(notice, conn=conn)
 
-        # 所有有转写的通话都进分析队列：AI 才能对供应商标签未命中的通话做最终判定
-        if record.get("asr_transcript") and not block_reason:
+        # 只有已关联主体的通话才进分析队列：待关联/未关联先留档，避免错分析
+        if (
+            record.get("asr_transcript")
+            and not block_reason
+            and link_status == subject_link.LINKED
+            and subject_key
+        ):
             lead_brief_repo.enqueue(
                 record_id,
                 subject_key,
@@ -105,11 +123,11 @@ def persist_record(
     finally:
         conn.close()
 
-    if with_profile and subject_key:
+    if with_profile and subject_key and link_status == subject_link.LINKED:
         try:
-            customer_repo.refresh_call_aggregates(subject_key)
+            profile_service.refresh_aggregates(subject_key)
         except Exception as exc:  # noqa: BLE001
-            log.warning("刷新企业档案聚合失败 subject=%s：%s", subject_key, exc)
+            log.warning("刷新主体聚合失败 subject=%s：%s", subject_key, exc)
 
     if notice_id:
         log.info(

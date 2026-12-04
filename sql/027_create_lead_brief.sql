@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS `lead_brief` (
   `subject_key`   VARCHAR(36)     DEFAULT NULL            COMMENT '主体业务键（UUID v4）',
   `intent_code`   INT             DEFAULT NULL            COMMENT '触发时的意向 code 快照',
   `analysis_id`   BIGINT UNSIGNED DEFAULT NULL            COMMENT '当前有效分析结果 agent_analysis.id',
-  `status`        VARCHAR(16)     NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/PROCESSING/RETRY/DONE/FAILED/TIMEOUT',
+  `status`        VARCHAR(16)     NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/PROCESSING/RETRY/DONE/FAILED/TIMEOUT/SKIPPED',
   `retry_count`   INT UNSIGNED    NOT NULL DEFAULT 0      COMMENT '已重试次数',
   `next_retry_at` DATETIME        DEFAULT NULL            COMMENT '下次可执行时间',
   `locked_at`     DATETIME        DEFAULT NULL            COMMENT '任务锁定时间',

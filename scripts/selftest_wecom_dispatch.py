@@ -228,7 +228,7 @@ def test_analysis_with_todo() -> None:
             "get_current",
             lambda rid: {"id": 1, "intent_level": "HIGH", "reason": "要报价"},
         )
-        p.set(wecom_notify.customer_repo, "get_profile", lambda code: {})
+        p.set(wecom_notify.profile_service, "get_profile", lambda code: {})
         p.set(wecom_notify.brief, "build_plain_text", lambda r, a, pr: "简报正文")
 
         def fake_update(todo_id, description="", followers=None):
@@ -259,7 +259,7 @@ def test_analysis_without_todo() -> None:
             "get_current",
             lambda rid: {"id": 1, "intent_level": "HIGH", "reason": "要报价"},
         )
-        p.set(wecom_notify.customer_repo, "get_profile", lambda code: {})
+        p.set(wecom_notify.profile_service, "get_profile", lambda code: {})
         p.set(wecom_notify.brief, "build_plain_text", lambda r, a, pr: "简报正文")
         p.set(wecom_notify.dispatch_repo, "mark_analysis_sent", lambda nid: None)
         p.set(wecom_notify.dispatch_repo, "mark_attachment_skipped", lambda *a: None)

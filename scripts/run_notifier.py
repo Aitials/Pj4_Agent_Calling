@@ -34,10 +34,9 @@ from app.core.textfmt import clip_bytes  # noqa: E402
 from app.repositories import (  # noqa: E402
     analysis_repo,
     call_record_repo,
-    customer_repo,
     dispatch_repo,
 )
-from app.services import brief  # noqa: E402
+from app.services import brief, profile_service  # noqa: E402
 
 log = logging.getLogger("run_notifier")
 
@@ -322,7 +321,7 @@ def _send_dingtalk_analysis(notice: dict, max_retry: int) -> bool:
             "subject_name": notice.get("subject_name"),
             "trigger_phone": notice.get("trigger_phone"),
         }
-        profile = customer_repo.get_profile(str(record.get("subject_key") or ""))
+        profile = profile_service.get_profile(str(record.get("subject_key") or ""))
         description = _clip_description(
             f"{build_dingtalk_todo_description(view, notice)}\n\n"
             f"【AI 分析报告】\n"
@@ -422,7 +421,7 @@ def attach_brief_one(notice: dict, max_retry: int) -> bool:
         if not analysis:
             raise RuntimeError(f"通话 {record_id} 暂无分析结果")
 
-        profile = customer_repo.get_profile(str(record.get("subject_key") or ""))
+        profile = profile_service.get_profile(str(record.get("subject_key") or ""))
         content = brief.build_markdown(record, analysis, profile)
         paths = brief.save_local(
             record_id,

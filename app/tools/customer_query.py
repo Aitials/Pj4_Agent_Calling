@@ -9,7 +9,8 @@ from __future__ import annotations
 from langchain_core.tools import tool
 
 from app.core.textfmt import display_width, pad
-from app.repositories.customer_repo import DatabaseError, search_customers
+from app.db.mysql import DatabaseError
+from app.services.profile_service import search_subjects
 
 PHONE_TYPE = {"MOBILE": "手机", "LANDLINE": "固话"}
 INTENT = {"HIGH": "高", "MEDIUM": "中", "LOW": "低", "INVALID": "无效"}
@@ -181,7 +182,7 @@ def query_customer_profile(keyword: str, limit: int = 10) -> str:
         limit: 模糊匹配时最多返回的企业条数，默认 10，上限 50。精确命中时不受该值影响。
     """
     try:
-        rows = search_customers(keyword, limit)
+        rows = search_subjects(keyword, limit)
     except ValueError as exc:
         return str(exc)
     except DatabaseError as exc:

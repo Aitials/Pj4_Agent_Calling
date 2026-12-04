@@ -17,7 +17,8 @@ from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field, ValidationError
 
 from app.core.config import Settings
-from app.repositories import analysis_repo, call_record_repo, customer_repo
+from app.repositories import analysis_repo, call_record_repo
+from app.services import profile_service
 
 log = logging.getLogger("customer_agent")
 
@@ -266,7 +267,7 @@ def build_customer_agent(record: dict):
         """
         if not subject_key:
             return "本通通话未关联主体业务键，无企业档案可查。"
-        profile = customer_repo.get_profile(subject_key)
+        profile = profile_service.get_profile(subject_key)
         if not profile:
             return f"未找到主体业务键为 {subject_key} 的企业档案。"
         return _profile_text(profile)
@@ -283,7 +284,7 @@ def build_customer_agent(record: dict):
         """
         if not subject_key:
             return "本通通话未关联主体业务键，无历史通话可查。"
-        rows = _fetch_history(subject_key, record_id, max(1, min(int(limit or 5), 10)))
+        rows = call_record_repo.list_subject_history(subject_key, record_id, limit)
         return _history_text(rows)
 
     @tool(parse_docstring=True)
@@ -426,23 +427,6 @@ def build_customer_agent(record: dict):
         f"lead_brief_id={lead_brief_id}"
     )
     return agent, user_prompt
-
-
-def _fetch_history(subject_key: str, exclude_record_id: str, limit: int) -> list[dict]:
-    conn = customer_repo.connect()
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT `record_id`, `call_time`, `call_status`, `supplier_level`, "
-                "       `intent_level_tag_id`, `intent_level_code`, `last_message` "
-                "FROM `call_record` "
-                "WHERE `subject_key` = %s AND `record_id` <> %s "
-                "ORDER BY `call_time` DESC LIMIT %s",
-                (subject_key, exclude_record_id, limit),
-            )
-            return list(cur.fetchall())
-    finally:
-        conn.close()
 
 
 def _settings() -> Settings:

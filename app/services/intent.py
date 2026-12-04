@@ -29,18 +29,25 @@ def check_block(record: dict, contact: dict | None) -> str | None:
 
     阻断依据（任一命中即阻断）：
     1. 通话状态为空号/停机/分机错误（INVALID）或拒接（REJECTED）；
-    2. 号码或所属企业已在黑名单；
+    2. 主体级或号码级公共黑名单；
     3. 号码上已标记勿扰/非本人/空号等原因。
     """
     status = str(record.get("call_status") or "").strip().upper()
     if status in BLOCK_STATUSES:
         return status
-    if contact:
-        if int(contact.get("is_blacklist") or 0) or int(contact.get("profile_blacklist") or 0):
-            return "BLACKLIST"
-        reason = str(contact.get("block_reason") or "").strip().upper()
-        if reason in BLOCK_REASONS:
-            return reason
+    if not contact:
+        return None
+    # 新公共黑名单结果
+    if "blocked" in contact:
+        if contact.get("blocked"):
+            return str(contact.get("reason") or "BLACKLIST")
+        return None
+    # 兼容旧格式（历史脚本/外部调用）
+    if int(contact.get("is_blacklist") or 0) or int(contact.get("profile_blacklist") or 0):
+        return "BLACKLIST"
+    reason = str(contact.get("block_reason") or "").strip().upper()
+    if reason in BLOCK_REASONS:
+        return reason
     return None
 
 

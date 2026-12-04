@@ -8,7 +8,7 @@ from langchain_core.tools import tool
 
 from app.clients.feishu_api import build_task_card, create_task, send_card
 from app.core.textfmt import display_width, pad
-from app.repositories.customer_repo import DatabaseError
+from app.db.mysql import DatabaseError
 from app.repositories.feishu_user_repo import get_member, search_members
 
 MEMBER_COLUMNS = [

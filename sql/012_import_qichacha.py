@@ -4,7 +4,8 @@
     1. 读取 Excel → 校验表头 → 构造批次号
     2. 逐行解析企业字段 + 拆分电话号码（有效手机号/更多电话）
     3. 规范化号码（去空格、去 +86、识别手机号/固话/400 号）
-    4. 归并：企业按 credit_code upsert；号码按 (subject_key, phone) upsert，冲突归 conflict_count
+    4. 归并：企业按 credit_code upsert；号码按 (subject_key, phone) upsert，
+       同一号码可属于多个主体，跨主体重复仅计入 conflict_count
     5. 写入 import_batch 并更新统计；向终端打印完整结果
 
 用法（直接运行后按提示粘贴 Excel 路径，支持把文件拖进终端）：
@@ -356,12 +357,12 @@ def main() -> int:
     contact_values_batch: list[tuple] = []          # 号码 upsert 批量
     file_credit_codes: set[str] = set()             # 本文件出现过的信用代码（企业去重）
     company_dedup: dict[str, bool] = {}             # 信用代码 → 是否已收集
-    # PHASE3_TEMPORARY：当前一个号码只允许归一个主体（后出现的归属冲突直接跳过）。
-    # 阶段三改为号码一对多：同一号码可关联多个主体，冲突时进入待关联，不覆盖已有关系。
-    file_phones: dict[str, str] = {}                # 本文件规范化号码 → 所属 subject_key
-    phone_conflicts: list[tuple[str, str, str]] = []  # 号码冲突记录 (phone, 文件主体, 库内主体)
+    # 阶段三：号码允许一对多。同一号码出现在多个主体时，各自写入一条联系人，
+    # 不再跳过或覆盖已有关系；cross_owner_phones 仅用于统计跨主体重复号码。
+    file_phones: dict[str, set[str]] = {}           # 本文件规范化号码 → 所属主体集合
+    cross_owner_phones: set[str] = set()            # 跨主体重复号码（仅统计，不阻断）
     invalid_rows: list[int] = []                    # 无效行号（缺关键字段）
-    file_invalid_phones: list[int] = []             # 本文件内号码冲突
+    file_invalid_phones: list[int] = []             # 本文件内号码重复（保留字段）
 
     # 连库查已有号码归属（一次查完避免 N+1）
     try:
@@ -373,8 +374,10 @@ def main() -> int:
     try:
         cur = conn.cursor()
         cur.execute("SELECT subject_key, phone FROM customer_contact")
-        # 库内号码 → 所属 subject_key
-        db_phone_owner: dict[str, str] = {p: c for c, p in cur.fetchall()}
+        # 库内号码 → 所属主体集合（一对多）
+        db_phone_owners: dict[str, set[str]] = {}
+        for owner, phone in cur.fetchall():
+            db_phone_owners.setdefault(str(phone), set()).add(str(owner))
         cur.execute("SELECT credit_code, subject_key FROM customer_profile")
         # 库内信用代码 → 已存在的主体 ID（重复导入时复用）
         db_subject_by_credit: dict[str, str] = {
@@ -420,19 +423,12 @@ def main() -> int:
                 continue
             seen_in_company.add(phone)
 
-            # 冲突 1：本文件另一主体已声明此号码
-            if phone in file_phones:
-                owner = file_phones[phone]
-                if owner != subject_key:
-                    phone_conflicts.append((phone, subject_key, f"文件内 {owner}"))
-                    continue
-            file_phones.setdefault(phone, subject_key)
-
-            # 冲突 2：库内已归属其他主体
-            db_owner = db_phone_owner.get(phone)
-            if db_owner and db_owner != subject_key:
-                phone_conflicts.append((phone, subject_key, db_owner))
-                continue
+            # 号码允许属于多个主体：只统计跨主体重复，不跳过、不覆盖
+            owners = file_phones.setdefault(phone, set())
+            owners.add(subject_key)
+            db_owners = db_phone_owners.get(phone, set())
+            if len(owners) > 1 or (db_owners - {subject_key}):
+                cross_owner_phones.add(phone)
 
             contact_values_batch.append((
                 subject_key,
@@ -447,17 +443,17 @@ def main() -> int:
 
     # ---- 3. 统计 ----
     company_count = len(company_values_batch)
-    duplicated_count = len(file_invalid_phones)  # 号码内冲突已跳过，但也计入
-    conflict_count = len(phone_conflicts)
+    duplicated_count = len(file_invalid_phones)  # 号码内重复已跳过，但也计入
+    conflict_count = len(cross_owner_phones)
 
     # ---- 4. 打印结果 ----
     print(f"\n=== 解析结果 ===")
     print(f"  归并企业：{company_count} 家（文件总行数 {total_rows}）")
     print(f"  号码待入库：{len(contact_values_batch)} 条")
     print(f"  无效行：{len(invalid_rows)}（行号 {invalid_rows}）")
-    print(f"  号码归属冲突：{conflict_count} 条")
-    for phone, file_owner, db_owner in phone_conflicts:
-        print(f"    - {phone}：本文件主体 {file_owner}，数据库主体 {db_owner}，跳过")
+    print(f"  跨主体重复号码：{conflict_count} 个（已按一对多入库）")
+    for phone in sorted(cross_owner_phones)[:20]:
+        print(f"    - {phone}：归属多个主体，全部保留")
 
     if args.dry_run:
         conn.close()
@@ -485,7 +481,7 @@ def main() -> int:
         # customer_contact
         cur.executemany(UPSERT_CONTACT, contact_values_batch)
         contact_saved = cur.rowcount
-        print(f"  ✓ customer_contact upsert {contact_saved} 行（已排除 {conflict_count} 条归属冲突）")
+        print(f"  ✓ customer_contact upsert {contact_saved} 行（号码可属于多个主体）")
 
         # 更新 contact_count 冗余字段
         cur.execute(
@@ -524,7 +520,7 @@ def main() -> int:
     # ---- 6. 汇总 ----
     print(f"\n=== 完成批次 {batch_no} ===")
     print(f"  企业 {company_count} 家，号码 {contact_saved} 条")
-    print(f"  无效行 {len(invalid_rows)}，号码归属冲突 {conflict_count}")
+    print(f"  无效行 {len(invalid_rows)}，跨主体重复号码 {conflict_count}")
     return 0
 
 

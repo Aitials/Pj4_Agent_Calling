@@ -6,7 +6,7 @@ import logging
 
 import pymysql
 
-from app.repositories.customer_repo import connect
+from app.db.mysql import connect
 
 log = logging.getLogger("lead_brief_repo")
 
@@ -105,6 +105,17 @@ def mark_retry(
         "    `next_retry_at` = %s, `locked_at` = NULL, `updated_at` = NOW() "
         "WHERE `id` = %s",
         (status, int(retry_count), str(error_msg)[:2000], next_retry_at, int(lead_id)),
+    )
+
+
+def mark_skipped(lead_id: int, reason: str) -> None:
+    """主体未关联时跳过分析，保留任务但不进入重试。"""
+    _execute(
+        "UPDATE `lead_brief` "
+        "SET `status` = 'SKIPPED', `last_error` = %s, `next_retry_at` = NULL, "
+        "    `locked_at` = NULL, `updated_at` = NOW() "
+        "WHERE `id` = %s",
+        (str(reason)[:2000], int(lead_id)),
     )
 
 

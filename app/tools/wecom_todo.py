@@ -16,7 +16,7 @@ from langchain_core.tools import tool
 
 from app.clients import wecom_todo
 from app.repositories import dispatch_repo
-from app.repositories.customer_repo import DatabaseError
+from app.db.mysql import DatabaseError
 
 
 def _parse_due(text: str) -> dict | None:

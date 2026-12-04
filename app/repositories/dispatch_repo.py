@@ -7,7 +7,8 @@ from datetime import date, datetime
 
 import pymysql
 
-from app.repositories.customer_repo import connect, get_subject_name
+from app.db.mysql import connect
+from app.services import profile_service
 
 log = logging.getLogger("dispatch_repo")
 
@@ -697,7 +698,7 @@ def enqueue_ai_notice(record: dict, channel: str = "feishu") -> int | None:
 
     notice = {
         "subject_key": subject_key,
-        "subject_name": record.get("customer_name") or get_subject_name(subject_key),
+        "subject_name": record.get("customer_name") or profile_service.get_subject_name(subject_key),
         "trigger_record_id": record_id,
         "trigger_phone": record.get("customer_phone"),
         "assignee_open_id": assignee["user_id"],

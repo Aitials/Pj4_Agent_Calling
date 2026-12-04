@@ -39,6 +39,12 @@ def analyze_task(task: dict) -> bool:
         )
         return False
 
+    status = str(record.get("subject_link_status") or "").strip().upper()
+    if status in ("PENDING", "UNLINKED") or not record.get("subject_key"):
+        log.warning("通话 %s 主体未关联（%s），跳过分析等待补关联", record_id, status or "-")
+        lead_brief_repo.mark_skipped(lead_id, "主体未关联，等待补关联")
+        return False
+
     try:
         result = run_customer_agent({**record, "lead_brief_id": lead_id})
         log.info("子 Agent 返回 lead=%s：%s", lead_id, (result.get("text") or "")[:200])
