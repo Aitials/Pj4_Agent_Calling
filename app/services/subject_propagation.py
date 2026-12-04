@@ -30,6 +30,10 @@ def import_properties(subject_key: str, extra: dict | None = None) -> dict[str, 
 
 def remember_job_subject(
     provider_job_id: str, phone: str, subject_key: str
-) -> None:
-    """记录任务 + 号码 → 主体映射，供不支持自定义变量的场景兜底。"""
-    job_subject_repo.remember(provider_job_id, phone, subject_key)
+) -> str:
+    """记录任务 + 号码 → 主体映射，供不支持自定义变量的场景兜底。
+
+    返回 `CREATED` / `EXISTING`；若同一任务同一号码已映射到其他主体，
+    会抛 `JobSubjectConflict`。调用方必须捕获并中止该行导入，不能忽略冲突。
+    """
+    return job_subject_repo.remember(provider_job_id, phone, subject_key)

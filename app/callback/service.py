@@ -40,6 +40,7 @@ def handle_event(event: CallRecordEvent) -> dict:
         "subject_key": subject_key,
         "subject_link_status": link_status,
         "subject_link_note": link_note,
+        "subject_link_source": "SYSTEM",
         "customer_name": event.customer_name,
         "customer_phone": event.customer_phone,
         "local_job_no": local_job_no,

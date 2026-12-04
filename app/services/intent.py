@@ -37,8 +37,10 @@ def check_block(record: dict, contact: dict | None) -> str | None:
         return status
     if not contact:
         return None
-    # 新公共黑名单结果
-    if "blocked" in contact:
+    # 新公共黑名单结果：查询异常必须阻断派单，不能当成未命中
+    if "check_status" in contact:
+        if contact.get("check_status") == "ERROR":
+            return "BLACKLIST_CHECK_ERROR"
         if contact.get("blocked"):
             return str(contact.get("reason") or "BLACKLIST")
         return None

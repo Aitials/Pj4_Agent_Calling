@@ -18,6 +18,7 @@ import time
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from app.profiles.registry import validate_profile_type  # noqa: E402
 from app.repositories import lead_brief_repo  # noqa: E402
 from app.services import analysis  # noqa: E402
 
@@ -63,6 +64,12 @@ def main() -> int:
     args = parser.parse_args()
 
     setup_logging()
+    try:
+        profile_type = validate_profile_type()
+    except ValueError as exc:
+        log.error("[配置错误] %s", exc)
+        return 1
+    log.info("行业类型：%s", profile_type)
     reclaimed = lead_brief_repo.reclaim_timeout(args.lock_minutes, args.max_retry)
     if reclaimed:
         log.info("回收超时任务 %s 条", reclaimed)

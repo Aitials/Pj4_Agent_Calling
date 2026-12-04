@@ -43,10 +43,15 @@ def persist_record(
     trigger_source = "SUPPLIER"
 
     # 派单硬闸门：空号/拒接/黑名单/勿扰不通知销售，但通话记录仍要入库留档
-    block_reason = intent.check_block(
-        record, blocklist.check_guard(record.get("customer_phone"), subject_key)
-    )
-    if block_reason:
+    guard = blocklist.check_guard(record.get("customer_phone"), subject_key)
+    block_reason = intent.check_block(record, guard)
+    if guard.get("check_status") == blocklist.CHECK_ERROR:
+        log.error(
+            "通话 %s 黑名单检查失败，已禁止派单与分析：%s",
+            record_id,
+            guard.get("error"),
+        )
+    elif block_reason:
         log.info("通话 %s 命中阻断(%s)，跳过派单", record_id, block_reason)
     if link_status != subject_link.LINKED:
         log.info("通话 %s 主体状态 %s（%s），跳过派单与分析", record_id, link_status, link_note)
@@ -63,6 +68,7 @@ def persist_record(
     payload = dict(record)
     payload["subject_link_status"] = link_status
     payload["subject_link_note"] = link_note
+    payload["subject_link_source"] = "SYSTEM"
     notice_id: int | None = None
     assignee = None
     try:
@@ -70,9 +76,12 @@ def persist_record(
         call_record_repo.upsert_call_record(payload, conn=conn)
 
         writeback_reason = intent.contact_block_reason(block_reason or "")
-        if writeback_reason:
+        if writeback_reason and subject_key:
             contact_repo.mark_blocked(
-                record.get("customer_phone"), writeback_reason, conn=conn
+                record.get("customer_phone"),
+                writeback_reason,
+                subject_key,
+                conn=conn,
             )
 
         if should_notify:

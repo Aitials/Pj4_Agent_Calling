@@ -240,6 +240,7 @@ def normalize_row(list_row: dict, detail: dict) -> dict:
         "subject_key": subject_key,
         "subject_link_status": link_status,
         "subject_link_note": link_note,
+        "subject_link_source": "SYSTEM",
         "customer_name": _text(
             list_row.get("customerPersonName")
             or detail.get("customerPersonName")

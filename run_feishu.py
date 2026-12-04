@@ -15,6 +15,7 @@ import logging
 import lark_oapi.ws  # noqa: F401
 
 from app.core.config import FEISHU_APP_ID, FEISHU_APP_SECRET, Settings, get_env
+from app.profiles.registry import validate_profile_type
 from app.router import run_channel, setup_logging
 
 log = logging.getLogger("run")
@@ -22,6 +23,12 @@ log = logging.getLogger("run")
 
 def main() -> None:
     setup_logging()
+
+    try:
+        profile_type = validate_profile_type()
+    except ValueError as exc:
+        raise SystemExit(f"[配置错误] {exc}") from exc
+    log.info("行业类型：%s", profile_type)
 
     if not FEISHU_APP_ID or not FEISHU_APP_SECRET:
         raise SystemExit("缺少 FEISHU_APP_ID / FEISHU_APP_SECRET，请先在 .env 中配置")

@@ -1,24 +1,29 @@
-"""阶段三数据库测试：042 结构、号码一对多、黑名单独立判断。
+"""阶段三数据库测试：042 结构/幂等、号码一对多、黑名单隔离、映射冲突。
 
 需要 RUN_DB_TESTS=1，且 MYSQL_DATABASE 必须是测试库（名称含 test）。
 """
 
 from __future__ import annotations
 
+import os
+import subprocess
 import unittest
 
 import pymysql
 
 from app.core import blocklist
-from app.repositories import call_record_repo, job_subject_repo
+from app.repositories import call_record_repo, contact_repo, job_subject_repo
 from app.services import subject_link
-from test._common import opt_in, read_env
+from test._common import PROJECT_ROOT, opt_in, python_exe, read_env
 
 SUBJECT_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 SUBJECT_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 SHARED_PHONE = "13900008881"
+MARK_PHONE = "13900008886"
 CREDIT_A = "SELFTEST-P3-A"
 CREDIT_B = "SELFTEST-P3-B"
+JOB_MAIN = "SELFTEST-P3-JOB"
+JOB_CONFLICT = "SELFTEST-P3-JOB-CONFLICT"
 
 
 def connect():
@@ -42,16 +47,16 @@ def cleanup() -> None:
         with conn.cursor() as cur:
             for sql, params in (
                 (
-                    "DELETE FROM `phone_blocklist` WHERE `phone_normalized` IN (%s,%s,%s)",
-                    (SHARED_PHONE, "13900008882", "13900008883"),
+                    "DELETE FROM `phone_blocklist` WHERE `phone_normalized` IN (%s,%s,%s,%s)",
+                    (SHARED_PHONE, MARK_PHONE, "13900008882", "13900008883"),
                 ),
                 (
                     "DELETE FROM `subject_blocklist` WHERE `subject_key` IN (%s,%s)",
                     (SUBJECT_A, SUBJECT_B),
                 ),
                 (
-                    "DELETE FROM `job_subject_map` WHERE `provider_job_id` = %s",
-                    ("SELFTEST-P3-JOB",),
+                    "DELETE FROM `job_subject_map` WHERE `provider_job_id` IN (%s,%s)",
+                    (JOB_MAIN, JOB_CONFLICT),
                 ),
                 (
                     "DELETE FROM `customer_contact` WHERE `subject_key` IN (%s,%s)",
@@ -69,6 +74,50 @@ def cleanup() -> None:
         conn.commit()
     finally:
         conn.close()
+
+
+def ensure_subjects_and_contacts(phone: str) -> None:
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            for key, credit, name in (
+                (SUBJECT_A, CREDIT_A, "阶段三测试企业A"),
+                (SUBJECT_B, CREDIT_B, "阶段三测试企业B"),
+            ):
+                cur.execute(
+                    "INSERT INTO `customer_profile` "
+                    "(`subject_key`,`credit_code`,`company_name`,`source_channel`) "
+                    "VALUES (%s,%s,%s,'MANUAL') "
+                    "ON DUPLICATE KEY UPDATE `company_name`=VALUES(`company_name`)",
+                    (key, credit, name),
+                )
+                cur.execute(
+                    "INSERT INTO `customer_contact` "
+                    "(`subject_key`,`phone`,`phone_type`,`source_channel`) "
+                    "VALUES (%s,%s,'MOBILE','MANUAL') "
+                    "ON DUPLICATE KEY UPDATE `phone`=VALUES(`phone`)",
+                    (key, phone),
+                )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def run_042() -> tuple[int, str]:
+    env = dict(os.environ)
+    env["MYSQL_DATABASE"] = str(read_env().get("MYSQL_DATABASE", "")).strip()
+    proc = subprocess.run(
+        [python_exe(), str(PROJECT_ROOT / "sql" / "042_add_subject_link.py")],
+        cwd=str(PROJECT_ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        timeout=120,
+        check=False,
+    )
+    return proc.returncode, ((proc.stdout or "") + (proc.stderr or "")).strip()
 
 
 @unittest.skipUnless(opt_in("RUN_DB_TESTS"), "需 RUN_DB_TESTS=1 显式开启")
@@ -90,8 +139,12 @@ class Phase3DbTest(unittest.TestCase):
             with conn.cursor() as cur:
                 cur.execute("SHOW COLUMNS FROM `call_record`")
                 columns = {row["Field"] for row in cur.fetchall()}
-                self.assertIn("subject_link_status", columns)
-                self.assertIn("subject_link_note", columns)
+                for name in (
+                    "subject_link_status",
+                    "subject_link_note",
+                    "subject_link_source",
+                ):
+                    self.assertIn(name, columns)
                 cur.execute(
                     "SELECT COUNT(*) AS c FROM information_schema.TABLES "
                     "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='job_subject_map'"
@@ -112,32 +165,71 @@ class Phase3DbTest(unittest.TestCase):
             f"出现非法状态：{set(counts) - {'LINKED', 'PENDING', 'UNLINKED'}}",
         )
 
-    def test_phone_one_to_many_pending(self) -> None:
+    def test_042_rerun_keeps_manual_status(self) -> None:
         conn = connect()
+        original = None
+        record_id = ""
         try:
             with conn.cursor() as cur:
-                for key, credit, name in (
-                    (SUBJECT_A, CREDIT_A, "阶段三测试企业A"),
-                    (SUBJECT_B, CREDIT_B, "阶段三测试企业B"),
-                ):
-                    cur.execute(
-                        "INSERT INTO `customer_profile` "
-                        "(`subject_key`,`credit_code`,`company_name`,`source_channel`) "
-                        "VALUES (%s,%s,%s,'MANUAL') "
-                        "ON DUPLICATE KEY UPDATE `company_name`=VALUES(`company_name`)",
-                        (key, credit, name),
-                    )
-                    cur.execute(
-                        "INSERT INTO `customer_contact` "
-                        "(`subject_key`,`phone`,`phone_type`,`source_channel`) "
-                        "VALUES (%s,%s,'MOBILE','MANUAL') "
-                        "ON DUPLICATE KEY UPDATE `phone`=VALUES(`phone`)",
-                        (key, SHARED_PHONE),
-                    )
+                cur.execute(
+                    "SELECT `record_id`,`subject_link_status`,`subject_link_note`,"
+                    "       `subject_link_source` FROM `call_record` "
+                    "WHERE `subject_key` IS NULL OR `subject_key`='' "
+                    "ORDER BY `id` LIMIT 1"
+                )
+                row = cur.fetchone()
+                self.assertIsNotNone(row, "测试库没有未关联通话，请先造数")
+                record_id = str(row["record_id"])
+                original = (
+                    row["subject_link_status"],
+                    row["subject_link_note"],
+                    row["subject_link_source"],
+                )
+                cur.execute(
+                    "UPDATE `call_record` SET `subject_link_status`='PENDING', "
+                    "`subject_link_note`='人工关联测试', `subject_link_source`='MANUAL' "
+                    "WHERE `record_id`=%s",
+                    (record_id,),
+                )
             conn.commit()
         finally:
             conn.close()
 
+        try:
+            code, output = run_042()
+            self.assertEqual(code, 0, f"042 重复执行失败：\n{output}")
+            conn = connect()
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT `subject_link_status`,`subject_link_note`,"
+                        "       `subject_link_source` FROM `call_record` "
+                        "WHERE `record_id`=%s",
+                        (record_id,),
+                    )
+                    row = cur.fetchone()
+            finally:
+                conn.close()
+            self.assertEqual(row["subject_link_status"], "PENDING")
+            self.assertEqual(row["subject_link_note"], "人工关联测试")
+            self.assertEqual(row["subject_link_source"], "MANUAL")
+        finally:
+            if original is not None:
+                conn = connect()
+                try:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "UPDATE `call_record` SET `subject_link_status`=%s, "
+                            "`subject_link_note`=%s, `subject_link_source`=%s "
+                            "WHERE `record_id`=%s",
+                            (*original, record_id),
+                        )
+                    conn.commit()
+                finally:
+                    conn.close()
+
+    def test_phone_one_to_many_pending(self) -> None:
+        ensure_subjects_and_contacts(SHARED_PHONE)
         keys = call_record_repo.find_subject_keys_by_phone(SHARED_PHONE)
         self.assertEqual(sorted(keys), sorted([SUBJECT_A, SUBJECT_B]))
         self.assertIsNone(
@@ -149,62 +241,96 @@ class Phase3DbTest(unittest.TestCase):
         self.assertEqual(status, subject_link.PENDING)
         self.assertIn("2 个主体", note or "")
 
-    def test_blocklist_independent(self) -> None:
+    def test_contact_block_isolated_by_subject(self) -> None:
+        cleanup()
+        ensure_subjects_and_contacts(SHARED_PHONE)
         conn = connect()
         try:
             with conn.cursor() as cur:
                 cur.execute(
-                    "INSERT INTO `subject_blocklist` (`subject_key`,`reason`) "
-                    "VALUES (%s,'测试主体拉黑')",
-                    (SUBJECT_A,),
-                )
-                cur.execute(
-                    "INSERT INTO `phone_blocklist` (`phone_normalized`,`reason`) "
-                    "VALUES (%s,'测试号码拉黑')",
-                    (SHARED_PHONE,),
-                )
-                cur.execute(
                     "UPDATE `customer_contact` SET `block_reason`='DO_NOT_DISTURB' "
                     "WHERE `subject_key`=%s AND `phone`=%s",
-                    (SUBJECT_B, SHARED_PHONE),
-                )
-                cur.execute(
-                    "INSERT INTO `customer_contact` "
-                    "(`subject_key`,`phone`,`phone_type`,`source_channel`,`block_reason`) "
-                    "VALUES (%s,'13900008883','MOBILE','MANUAL','DO_NOT_DISTURB') "
-                    "ON DUPLICATE KEY UPDATE `block_reason`=VALUES(`block_reason`)",
-                    (SUBJECT_B,),
+                    (SUBJECT_A, SHARED_PHONE),
                 )
             conn.commit()
         finally:
             conn.close()
 
-        subject_guard = blocklist.check_guard("13900008882", SUBJECT_A)
-        self.assertTrue(subject_guard["blocked"])
-        self.assertEqual(subject_guard["level"], "SUBJECT")
-        self.assertTrue(subject_guard["subject_blocked"])
+        guard_a = blocklist.check_guard(SHARED_PHONE, SUBJECT_A)
+        self.assertTrue(guard_a["blocked"])
+        self.assertEqual(guard_a["reason"], "DO_NOT_DISTURB")
+        self.assertEqual(guard_a["contact_scope"], "SUBJECT")
 
-        phone_guard = blocklist.check_guard(SHARED_PHONE, None)
-        self.assertTrue(phone_guard["blocked"])
-        self.assertEqual(phone_guard["level"], "PHONE")
-        self.assertTrue(phone_guard["phone_blocked"])
+        guard_b = blocklist.check_guard(SHARED_PHONE, SUBJECT_B)
+        self.assertFalse(guard_b["blocked"], "A 的联系人禁拨不能扩大到 B")
 
-        contact_guard = blocklist.check_guard(SHARED_PHONE, "no-such-subject")
-        self.assertTrue(contact_guard["blocked"])
-        self.assertEqual(contact_guard["reason"], "BLACKLIST_PHONE")
+        guard_unknown = blocklist.check_guard(SHARED_PHONE, None)
+        self.assertFalse(guard_unknown["blocked"])
+        self.assertEqual(guard_unknown["contact_scope"], "UNRESOLVED")
 
-        clean_guard = blocklist.check_guard("13900008883", SUBJECT_B)
-        self.assertTrue(clean_guard["blocked"])
-        self.assertEqual(clean_guard["reason"], "DO_NOT_DISTURB")
+    def test_mark_blocked_scoped(self) -> None:
+        cleanup()
+        ensure_subjects_and_contacts(MARK_PHONE)
+        affected = contact_repo.mark_blocked(MARK_PHONE, "REJECTED", SUBJECT_A)
+        self.assertEqual(affected, 1)
+        conn = connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT `subject_key`,`block_reason` FROM `customer_contact` "
+                    "WHERE `phone`=%s ORDER BY `subject_key`",
+                    (MARK_PHONE,),
+                )
+                rows = {row["subject_key"]: row["block_reason"] for row in cur.fetchall()}
+        finally:
+            conn.close()
+        self.assertEqual(rows[SUBJECT_A], "REJECTED")
+        self.assertIsNone(rows[SUBJECT_B], "A 的禁拨不能写到 B")
 
-    def test_job_subject_mapping(self) -> None:
-        job_subject_repo.remember("SELFTEST-P3-JOB", "13900008884", SUBJECT_A)
         self.assertEqual(
-            job_subject_repo.find_subject_key("SELFTEST-P3-JOB", "13900008884"),
+            contact_repo.mark_blocked(MARK_PHONE, "REJECTED", ""),
+            0,
+            "缺少 subject_key 时必须拒绝回写",
+        )
+
+    def test_phone_blocklist_is_global(self) -> None:
+        cleanup()
+        ensure_subjects_and_contacts(SHARED_PHONE)
+        conn = connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO `phone_blocklist` (`phone_normalized`,`reason`) "
+                    "VALUES (%s,'号码级测试')",
+                    (SHARED_PHONE,),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+        for key in (SUBJECT_A, SUBJECT_B, None):
+            guard = blocklist.check_guard(SHARED_PHONE, key)
+            self.assertTrue(guard["blocked"], f"号码级黑名单应对 {key} 生效")
+            self.assertEqual(guard["reason"], "BLACKLIST_PHONE")
+
+    def test_job_subject_mapping_conflict(self) -> None:
+        cleanup()
+        self.assertEqual(
+            job_subject_repo.remember(JOB_MAIN, "13900008884", SUBJECT_A),
+            job_subject_repo.MAPPING_CREATED,
+        )
+        self.assertEqual(
+            job_subject_repo.remember(JOB_MAIN, "13900008884", SUBJECT_A),
+            job_subject_repo.MAPPING_EXISTING,
+        )
+        with self.assertRaises(job_subject_repo.JobSubjectConflict):
+            job_subject_repo.remember(JOB_MAIN, "13900008884", SUBJECT_B)
+        self.assertEqual(
+            job_subject_repo.find_subject_key(JOB_MAIN, "13900008884"),
             SUBJECT_A,
+            "冲突后必须保留原映射",
         )
         subject_key, status, note = subject_link.resolve(
-            {}, "13900008884", "SELFTEST-P3-JOB"
+            {}, "13900008884", JOB_MAIN
         )
         self.assertEqual(subject_key, SUBJECT_A)
         self.assertEqual(status, subject_link.LINKED)

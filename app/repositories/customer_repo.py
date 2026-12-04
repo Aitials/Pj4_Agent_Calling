@@ -28,8 +28,10 @@ def get_contact_guard(phone: str) -> dict | None:
     return blocklist.check_guard(phone)
 
 
-def mark_contact_blocked(phone: str, reason: str, conn=None) -> int:
-    return contact_repo.mark_blocked(phone, reason, conn=conn)
+def mark_contact_blocked(
+    phone: str, reason: str, subject_key: str | None = None, conn=None
+) -> int:
+    return contact_repo.mark_blocked(phone, reason, subject_key or "", conn=conn)
 
 
 __all__ = [

@@ -7,7 +7,23 @@ from __future__ import annotations
 
 from app.core import blocklist
 from app.profiles.base import SubjectDraft, SubjectStats
-from app.profiles.registry import get_adapter
+from app.profiles.registry import get_adapter, registered_types, validate_profile_type
+
+
+def validate_current_type() -> str:
+    """启动时校验当前行业类型；未知类型抛 ValueError。"""
+    return validate_profile_type()
+
+
+def current_type() -> str:
+    """返回当前配置的行业类型，便于日志与排查。"""
+    from app.core.config import current_profile_type
+
+    return current_profile_type()
+
+
+def registered_subject_types() -> tuple[str, ...]:
+    return registered_types()
 
 
 def get_profile(subject_key: str, subject_type: str | None = None) -> dict | None:

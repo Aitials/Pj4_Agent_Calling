@@ -52,10 +52,11 @@ def build_config() -> dict:
     }
 
 
-def ensure_columns(cur) -> None:
+def ensure_columns(cur) -> dict:
     log_id = log_start(cur, VERSION, "call_record.subject_link_columns")
     try:
         cols = columns(cur, "call_record")
+        reinitialized = "subject_link_status" not in cols and "subject_link_note" not in cols
         if "subject_link_status" not in cols:
             cur.execute(
                 "ALTER TABLE `call_record` ADD COLUMN `subject_link_status` "
@@ -71,6 +72,14 @@ def ensure_columns(cur) -> None:
                 "AFTER `subject_link_status`"
             )
             print("  + call_record 新增 subject_link_note")
+        if "subject_link_source" not in cols:
+            cur.execute(
+                "ALTER TABLE `call_record` ADD COLUMN `subject_link_source` "
+                "VARCHAR(16) NOT NULL DEFAULT 'UNINITIALIZED' "
+                "COMMENT '状态来源：UNINITIALIZED/MIGRATION/SYSTEM/MANUAL' "
+                "AFTER `subject_link_note`"
+            )
+            print("  + call_record 新增 subject_link_source")
         ensure_index(
             cur,
             "call_record",
@@ -78,15 +87,35 @@ def ensure_columns(cur) -> None:
             "`subject_link_status`, `call_time`",
             ("subject_link_status", "call_time"),
         )
-        log_done(cur, log_id)
+        log_done(cur, log_id, {"reinitialized": reinitialized})
+        return {"reinitialized": reinitialized}
     except Exception as exc:
         log_failed(cur, log_id, str(exc))
         raise
 
 
-def backfill(cur) -> dict:
+def backfill(cur, reinitialized: bool = False) -> dict:
     log_id = log_start(cur, VERSION, "call_record.subject_link_backfill")
     try:
+        cur.execute(
+            "SELECT `id` FROM `schema_migration_log` "
+            "WHERE `version`=%s AND `step`='call_record.subject_link_backfill' "
+            "  AND `status`='DONE' AND `id`<>%s LIMIT 1",
+            (VERSION, log_id),
+        )
+        already_done = cur.fetchone() is not None
+        if already_done and not reinitialized:
+            # 旧版 042 已执行过：只补齐 source 标记，不重算人工处理过的状态
+            cur.execute(
+                "UPDATE `call_record` SET `subject_link_source`='MIGRATION' "
+                "WHERE `subject_link_source`='UNINITIALIZED' "
+                "  AND (`subject_link_status` <> 'UNLINKED' OR `subject_link_note` IS NOT NULL)"
+            )
+            marked = cur.rowcount
+            print(f"  = 回填步骤已完成，跳过重算；补齐 source 标记 {marked} 行")
+            log_done(cur, log_id, {"skipped": True, "marked_source": marked})
+            return {"updated": 0, "skipped": True, "marked_source": marked}
+
         cur.execute(
             "UPDATE `call_record` t "
             "LEFT JOIN `customer_profile` p ON p.`credit_code` = t.`credit_code` "
@@ -101,12 +130,14 @@ def backfill(cur) -> dict:
             "      WHEN t.`credit_code` IS NOT NULL AND t.`credit_code` <> '' "
             "           AND p.`id` IS NULL "
             "           THEN COALESCE(t.`subject_link_note`, '有信用代码但无企业档案，待补档') "
-            "      ELSE COALESCE(t.`subject_link_note`, '未匹配到主体') END"
+            "      ELSE COALESCE(t.`subject_link_note`, '未匹配到主体') END, "
+            "    t.`subject_link_source` = 'MIGRATION' "
+            "WHERE t.`subject_link_source` = 'UNINITIALIZED'"
         )
         updated = cur.rowcount
-        print(f"  ~ call_record 回填主体关联状态：{updated} 行")
-        log_done(cur, log_id, {"updated": updated})
-        return {"updated": updated}
+        print(f"  ~ call_record 回填主体关联状态：{updated} 行（仅未初始化）")
+        log_done(cur, log_id, {"updated": updated, "skipped": False})
+        return {"updated": updated, "skipped": False}
     except Exception as exc:
         log_failed(cur, log_id, str(exc))
         raise
@@ -161,7 +192,20 @@ def audit(cur) -> dict:
         "unlinked": unlinked,
         "inconsistent": inconsistent,
         "classified": linked + pending + unlinked,
+        "source": {
+            row["subject_link_source"]: int(row["c"])
+            for row in _query(
+                cur,
+                "SELECT `subject_link_source`, COUNT(*) AS c FROM `call_record` "
+                "GROUP BY `subject_link_source`",
+            )
+        },
     }
+
+
+def _query(cur, sql: str) -> list[dict]:
+    cur.execute(sql)
+    return list(cur.fetchall())
 
 
 def main() -> int:
@@ -189,11 +233,13 @@ def main() -> int:
             ensure_migration_log(cur)
             conn.commit()
 
-            ensure_columns(cur)
+            column_state = ensure_columns(cur)
             conn.commit()
             checkpoint()
 
-            result = backfill(cur)
+            result = backfill(
+                cur, reinitialized=bool(column_state.get("reinitialized"))
+            )
             conn.commit()
             checkpoint()
 

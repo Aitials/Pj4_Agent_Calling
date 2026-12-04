@@ -19,10 +19,13 @@ import sys
 import unittest
 
 from test import (
+    test_architecture,
+    test_blacklist_guard,
     test_channels,
     test_db,
     test_fast,
     test_integration,
+    test_job_subject_map,
     test_migration_mixed,
     test_phase3,
     test_phase3_db,
@@ -44,6 +47,9 @@ SUITES: dict[str, list[type[unittest.TestCase]]] = {
         test_phase3.AdapterContractTest,
         test_phase3.SubjectLinkTest,
         test_phase3.SubjectPropagationTest,
+        test_blacklist_guard.BlocklistErrorTest,
+        test_job_subject_map.JobSubjectMapTest,
+        test_architecture.PublicLayerDependencyTest,
     ],
     "db": [
         test_db.DbSchemaTest,

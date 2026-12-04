@@ -17,6 +17,7 @@ PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from app.db.mysql import connect  # noqa: E402
+from app.profiles.registry import validate_profile_type  # noqa: E402
 from app.services import call_record_sync  # noqa: E402
 
 log = logging.getLogger("run_sync")
@@ -100,6 +101,12 @@ def main() -> int:
     args = parser.parse_args()
 
     setup_logging()
+    try:
+        profile_type = validate_profile_type()
+    except ValueError as exc:
+        log.error("[配置错误] %s", exc)
+        return 1
+    log.info("行业类型：%s", profile_type)
     if args.job_only and not args.job:
         parser.error("--job-only 需要同时指定 --job")
 

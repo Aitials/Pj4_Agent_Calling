@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS `call_record` (
   `subject_key`        VARCHAR(36)     DEFAULT NULL            COMMENT '所属主体业务键（UUID v4）；号码未匹配到主体时为空',
   `subject_link_status` VARCHAR(16)    NOT NULL DEFAULT 'UNLINKED' COMMENT '主体关联状态：LINKED/PENDING/UNLINKED',
   `subject_link_note`  VARCHAR(255)    DEFAULT NULL            COMMENT '主体关联说明：多主体待关联、有信用代码无档案等',
+  `subject_link_source` VARCHAR(16)    NOT NULL DEFAULT 'UNINITIALIZED' COMMENT '状态来源：UNINITIALIZED/MIGRATION/SYSTEM/MANUAL',
   `customer_name`      VARCHAR(128)    DEFAULT NULL            COMMENT '一知回调里的客户名称',
   `customer_phone`     VARCHAR(32)     NOT NULL                COMMENT '被叫客户号码',
   `local_job_no`       VARCHAR(32)     DEFAULT NULL            COMMENT '关联我方任务编号',

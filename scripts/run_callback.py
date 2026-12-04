@@ -18,6 +18,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 import uvicorn  # noqa: E402
 
 from app.core.config import get_env  # noqa: E402
+from app.profiles.registry import validate_profile_type  # noqa: E402
 
 log = logging.getLogger("aicc_callback")
 
@@ -27,6 +28,12 @@ def main() -> None:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
+
+    try:
+        profile_type = validate_profile_type()
+    except ValueError as exc:
+        raise SystemExit(f"[配置错误] {exc}") from exc
+    log.info("行业类型：%s", profile_type)
 
     token = get_env("AICC_CALLBACK_TOKEN").strip()
     aes_key = get_env("AICC_CALLBACK_AES_KEY").strip()

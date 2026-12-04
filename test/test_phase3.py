@@ -2,25 +2,38 @@
 
 from __future__ import annotations
 
+import os
 import unittest
 from unittest import mock
 
 from app.core.ids import is_subject_key
 from app.profiles.base import SubjectAdapter, SubjectDraft
-from app.profiles.registry import get_adapter
+from app.profiles.registry import get_adapter, validate_profile_type
 from app.services import subject_link, subject_propagation
 
 
 class AdapterContractTest(unittest.TestCase):
     def test_enterprise_adapter_registered(self) -> None:
-        adapter = get_adapter("ENTERPRISE")
+        with mock.patch.dict(os.environ, {"PROFILE_TYPE": "ENTERPRISE"}):
+            adapter = get_adapter()
         self.assertIsInstance(adapter, SubjectAdapter)
         self.assertEqual(adapter.subject_type, "ENTERPRISE")
-        self.assertIs(get_adapter(), adapter, "未指定类型时默认企业版")
+        self.assertIs(get_adapter("ENTERPRISE"), adapter)
 
     def test_unknown_subject_type_rejected(self) -> None:
         with self.assertRaises(ValueError):
             get_adapter("VEHICLE")
+
+    def test_unknown_profile_type_rejected_at_startup(self) -> None:
+        with mock.patch.dict(os.environ, {"PROFILE_TYPE": "BASIC"}):
+            with self.assertRaises(ValueError):
+                validate_profile_type()
+            with self.assertRaises(ValueError):
+                get_adapter()
+
+    def test_profile_type_enterprise_valid(self) -> None:
+        with mock.patch.dict(os.environ, {"PROFILE_TYPE": "enterprise"}):
+            self.assertEqual(validate_profile_type(), "ENTERPRISE")
 
     def test_interface_methods_exist(self) -> None:
         adapter = get_adapter("ENTERPRISE")

@@ -31,6 +31,7 @@ from app.cards.high_intent_card import (  # noqa: E402
 from app.clients import dingtalk_api, feishu_api  # noqa: E402
 from app.core.config import CHANNEL  # noqa: E402
 from app.core.textfmt import clip_bytes  # noqa: E402
+from app.profiles.registry import validate_profile_type  # noqa: E402
 from app.repositories import (  # noqa: E402
     analysis_repo,
     call_record_repo,
@@ -500,6 +501,12 @@ def main() -> int:
     args = parser.parse_args()
 
     setup_logging()
+    try:
+        profile_type = validate_profile_type()
+    except ValueError as exc:
+        log.error("[配置错误] %s", exc)
+        return 1
+    log.info("行业类型：%s", profile_type)
     check_assignees()
     reclaimed = dispatch_repo.reclaim_sending()
     if reclaimed:

@@ -13,11 +13,20 @@ load_dotenv(PROJECT_ROOT / ".env")
 
 DEFAULT_BASE_URL = "https://open.bigmodel.cn/api/paas/v4"
 DEFAULT_MODEL = "glm-4.5-air"
+DEFAULT_PROFILE_TYPE = "ENTERPRISE"
 
 
 def get_env(name: str, default: str = "") -> str:
     """读取环境变量（本模块导入时已加载 .env）。"""
     return os.getenv(name, default)
+
+
+def current_profile_type() -> str:
+    """当前行业类型；每次读取环境，便于测试与运行时切换。"""
+    return (
+        get_env("PROFILE_TYPE", DEFAULT_PROFILE_TYPE).strip().upper()
+        or DEFAULT_PROFILE_TYPE
+    )
 
 
 def _path_from_env(name: str, default: Path) -> Path:

@@ -65,6 +65,9 @@ def main() -> int:
 
             cols = columns(cur, "call_record")
             drop_index(cur, "call_record", "idx_subject_link")
+            if "subject_link_source" in cols:
+                cur.execute("ALTER TABLE `call_record` DROP COLUMN `subject_link_source`")
+                print("  - call_record 删除 subject_link_source")
             if "subject_link_note" in cols:
                 cur.execute("ALTER TABLE `call_record` DROP COLUMN `subject_link_note`")
                 print("  - call_record 删除 subject_link_note")
