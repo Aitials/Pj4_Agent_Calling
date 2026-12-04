@@ -23,6 +23,7 @@ from test import (
     test_db,
     test_fast,
     test_integration,
+    test_migration_mixed,
     test_wecom_cards,
     test_wecom_identity,
 )
@@ -43,6 +44,7 @@ SUITES: dict[str, list[type[unittest.TestCase]]] = {
         test_db.DbSchemaTest,
         test_db.SeedDataTest,
         test_db.CleanupTest,
+        test_migration_mixed.MixedStateMigrationsTest,
     ],
     "integration": [
         test_integration.PipelineOnceTest,

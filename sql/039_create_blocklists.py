@@ -4,6 +4,8 @@
     customer_profile.is_blacklist = 1  → subject_blocklist
     customer_contact.is_blacklist = 1  → phone_blocklist
     customer_contact.block_reason      → 不迁移（动态禁拨状态，不是永久黑名单）
+    customer_profile.note              → 不迁移（普通企业备注，不是拉黑原因）
+    没有真实拉黑原因时统一写“历史黑名单迁移”，原备注仍保留在企业档案。
 
 表结构读取 041_create_blocklists.sql，避免与基础建表脚本分叉。
 公共业务调用在阶段三改造，本阶段只做数据库与迁移。
@@ -96,7 +98,7 @@ def main() -> int:
 
             log_id = log_start(cur, VERSION, "subject_blocklist.migrate")
             cur.execute(
-                "SELECT `subject_key`, `note` FROM `customer_profile` "
+                "SELECT `subject_key` FROM `customer_profile` "
                 "WHERE `is_blacklist` = 1 AND `subject_key` IS NOT NULL"
             )
             profiles = cur.fetchall()
@@ -109,7 +111,9 @@ def main() -> int:
                 )
                 if cur.fetchone():
                     continue
-                reason = str(row.get("note") or "历史企业级黑名单")[:255]
+                # note 是企业普通备注，不等于拉黑原因；没有真实原因时统一写迁移标记，
+                # 原备注继续保留在 customer_profile.note，不复制、不覆盖。
+                reason = "历史黑名单迁移"
                 cur.execute(
                     "INSERT INTO `subject_blocklist` (`subject_key`,`reason`,`is_active`,`source`) "
                     "VALUES (%s,%s,1,'MIGRATION')",
@@ -142,7 +146,7 @@ def main() -> int:
                 cur.execute(
                     "INSERT INTO `phone_blocklist` "
                     "(`phone_normalized`,`reason`,`is_active`,`source`) "
-                    "VALUES (%s,'历史号码级黑名单',1,'MIGRATION')",
+                    "VALUES (%s,'历史黑名单迁移',1,'MIGRATION')",
                     (phone,),
                 )
                 phone_inserted += 1

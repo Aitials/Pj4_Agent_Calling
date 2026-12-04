@@ -88,9 +88,23 @@ def main() -> int:
                 )
                 checks.append(
                     (
+                        f"{table} 已正确关联主体",
+                        True,
+                        f"{item['linked']} 行",
+                    )
+                )
+                checks.append(
+                    (
                         f"{table} subject_key 与档案映射一致",
                         item["mismatch"] == 0,
                         f"错位 {item['mismatch']}",
+                    )
+                )
+                checks.append(
+                    (
+                        f"{table} 有档案但未回填 subject_key",
+                        item["pending_backfill"] == 0,
+                        f"未回填 {item['pending_backfill']}",
                     )
                 )
                 checks.append(
@@ -102,9 +116,30 @@ def main() -> int:
                 )
                 checks.append(
                     (
-                        f"{table} 孤儿 credit_code（仅记录不失败）",
+                        f"{table} 分类无遗漏",
+                        item["unclassified"] == 0,
+                        f"未归类 {item['unclassified']}",
+                    )
+                )
+                checks.append(
+                    (
+                        f"{table} 正常未关联（无任何主体线索，仅记录）",
                         True,
-                        f"{item['orphans']} 行",
+                        f"{item['unlinked_normal']} 行",
+                    )
+                )
+                checks.append(
+                    (
+                        f"{table} 仅 subject_key（新代码写入，仅记录）",
+                        True,
+                        f"{item['subject_only']} 行",
+                    )
+                )
+                checks.append(
+                    (
+                        f"{table} 有信用代码无企业档案（历史孤儿，仅记录）",
+                        True,
+                        f"{item['missing_profile']} 行",
                     )
                 )
 

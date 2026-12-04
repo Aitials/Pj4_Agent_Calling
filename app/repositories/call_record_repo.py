@@ -48,7 +48,7 @@ _JSON_COLUMNS = {"properties", "dynamic_properties", "raw_json"}
 # 外部报文可能超长，按表结构长度截断，避免严格模式写入失败
 _MAX_LENGTHS = {
     "record_id": 64,
-    "subject_key": 32,
+    "subject_key": 36,
     "customer_name": 128,
     "customer_phone": 32,
     "local_job_no": 32,

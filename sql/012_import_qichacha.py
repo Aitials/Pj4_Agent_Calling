@@ -356,6 +356,8 @@ def main() -> int:
     contact_values_batch: list[tuple] = []          # 号码 upsert 批量
     file_credit_codes: set[str] = set()             # 本文件出现过的信用代码（企业去重）
     company_dedup: dict[str, bool] = {}             # 信用代码 → 是否已收集
+    # PHASE3_TEMPORARY：当前一个号码只允许归一个主体（后出现的归属冲突直接跳过）。
+    # 阶段三改为号码一对多：同一号码可关联多个主体，冲突时进入待关联，不覆盖已有关系。
     file_phones: dict[str, str] = {}                # 本文件规范化号码 → 所属 subject_key
     phone_conflicts: list[tuple[str, str, str]] = []  # 号码冲突记录 (phone, 文件主体, 库内主体)
     invalid_rows: list[int] = []                    # 无效行号（缺关键字段）
@@ -399,9 +401,9 @@ def main() -> int:
             print(f"  [无效] 行 {idx}：缺信用代码或企业名称，跳过")
             continue
 
+        credit_code = values[1]
         subject_key = db_subject_by_credit.get(credit_code) or values[0]
         values = (subject_key, *values[1:])
-        credit_code = values[1]
         if credit_code in company_dedup:
             print(f"  [文件内重复企业] 行 {idx} 信用代码 {credit_code}，跳过")
             continue
@@ -488,7 +490,7 @@ def main() -> int:
         # 更新 contact_count 冗余字段
         cur.execute(
             "UPDATE customer_profile p "
-            "SET contact_count = (SELECT COUNT(*) FROM customer_contact c WHERE c.subject_key = p.credit_code) "
+            "SET contact_count = (SELECT COUNT(*) FROM customer_contact c WHERE c.subject_key = p.subject_key) "
             "WHERE p.credit_code IN (" + ",".join(["%s"] * len(file_credit_codes)) + ")",
             tuple(file_credit_codes),
         )

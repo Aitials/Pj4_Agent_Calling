@@ -163,8 +163,19 @@ def main() -> int:
             bad = [
                 table
                 for table, item in result["tables"].items()
-                if item["mismatch"] or item["bad_length"]
+                if item["mismatch"]
+                or item["pending_backfill"]
+                or item["bad_length"]
+                or item["unclassified"]
             ]
+            warnings = {
+                table: item["missing_profile"]
+                for table, item in result["tables"].items()
+                if item["missing_profile"]
+            }
+            if warnings:
+                print(f"[036 警告] 有信用代码但找不到企业档案的历史记录：{warnings}")
+                print("  这些记录保持 subject_key 为空，不计入正常未关联，等待人工补档或阶段三处理。")
             if bad:
                 print(f"[036 失败] 主体映射异常：{bad}")
                 return 1

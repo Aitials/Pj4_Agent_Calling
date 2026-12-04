@@ -296,48 +296,170 @@ def rework_public_table(
         raise
 
 
+def _scalar(cur, sql: str) -> int:
+    cur.execute(sql)
+    return int(list(cur.fetchone().values())[0] or 0)
+
+
+def _sample_rows(cur, table: str, where_sql: str, limit: int = 3) -> list[dict]:
+    """取异常分类的样例行，便于人工核对，不参与判定。"""
+    cols = columns(cur, table)
+    ref = "`record_id`" if "record_id" in cols else ("`id`" if "id" in cols else None)
+    selects = []
+    if ref:
+        selects.append(f"t.{ref} AS `ref`")
+    if "credit_code" in cols:
+        selects.append("t.`credit_code`")
+    selects.append("t.`subject_key`")
+    if "credit_code" in cols:
+        selects.append("p.`subject_key` AS `profile_subject_key`")
+        sql = (
+            f"SELECT {', '.join(selects)} FROM `{table}` t "
+            "LEFT JOIN `customer_profile` p ON p.`credit_code` = t.`credit_code` "
+            f"WHERE {where_sql} LIMIT {int(limit)}"
+        )
+    else:
+        sql = f"SELECT {', '.join(selects)} FROM `{table}` t WHERE {where_sql} LIMIT {int(limit)}"
+    cur.execute(sql)
+    return list(cur.fetchall())
+
+
 def audit(cur, tables: tuple[str, ...]) -> dict:
+    """按“是否应关联 / 是否已正确关联”分类审计，异常不混入正常未关联。
+
+    分类口径（互斥且并集等于总行数）：
+        linked             已正确关联：有信用代码、有档案、subject_key 为 36 位且一致
+        unlinked_normal    正常未关联：没有任何主体线索（信用代码与 subject_key 均为空）
+        subject_only       仅 subject_key：新代码写入、无历史信用代码（信息项，不算异常）
+        missing_profile    异常：有信用代码但找不到企业档案
+        pending_backfill   异常：有信用代码且有档案，但 subject_key 未回填
+        mismatch           异常：subject_key 与档案映射不一致
+        bad_length         异常：subject_key 非空但长度不是 36
+    """
     result: dict = {"tables": {}}
     for table in tables:
-        cur.execute(f"SELECT COUNT(*) AS c FROM `{table}`")
-        rows = int(cur.fetchone()["c"])
-        cur.execute(
-            f"SELECT COUNT(*) AS c FROM `{table}` WHERE `subject_key` IS NOT NULL AND `subject_key` <> ''"
-        )
-        non_null = int(cur.fetchone()["c"])
-        cur.execute(
-            f"SELECT COUNT(DISTINCT `subject_key`) AS c FROM `{table}` "
-            "WHERE `subject_key` IS NOT NULL AND `subject_key` <> ''"
-        )
-        distinct = int(cur.fetchone()["c"])
         cols = columns(cur, table)
-        if "credit_code" in cols:
-            cur.execute(
-                f"SELECT COUNT(*) AS c FROM `{table}` t "
-                "JOIN `customer_profile` p ON p.`credit_code` = t.`credit_code` "
-                "WHERE t.`subject_key` IS NOT NULL AND t.`subject_key` <> p.`subject_key`"
-            )
-            mismatch = int(cur.fetchone()["c"])
-            cur.execute(
-                f"SELECT COUNT(*) AS c FROM `{table}` t "
-                "LEFT JOIN `customer_profile` p ON p.`credit_code` = t.`credit_code` "
-                "WHERE t.`credit_code` IS NOT NULL AND p.id IS NULL"
-            )
-            orphans = int(cur.fetchone()["c"])
-        else:
-            mismatch = 0
-            orphans = 0
-        cur.execute(
-            f"SELECT COUNT(*) AS c FROM `{table}` "
-            "WHERE CHAR_LENGTH(`subject_key`) <> 36 AND `subject_key` IS NOT NULL"
+        has_credit = "credit_code" in cols
+        rows = _scalar(cur, f"SELECT COUNT(*) FROM `{table}`")
+        subject_non_null = _scalar(
+            cur,
+            f"SELECT COUNT(*) FROM `{table}` "
+            "WHERE `subject_key` IS NOT NULL AND `subject_key` <> ''",
         )
-        bad_len = int(cur.fetchone()["c"])
+        distinct = _scalar(
+            cur,
+            f"SELECT COUNT(DISTINCT `subject_key`) FROM `{table}` "
+            "WHERE `subject_key` IS NOT NULL AND `subject_key` <> ''",
+        )
+
+        bad_length_where = (
+            "t.`subject_key` IS NOT NULL AND t.`subject_key` <> '' "
+            "AND CHAR_LENGTH(t.`subject_key`) <> 36"
+        )
+
+        if has_credit:
+            base = (
+                f"FROM `{table}` t "
+                "LEFT JOIN `customer_profile` p ON p.`credit_code` = t.`credit_code`"
+            )
+            credit = "t.`credit_code` IS NOT NULL AND t.`credit_code` <> ''"
+            bad_length = _scalar(
+                cur, f"SELECT COUNT(*) {base} WHERE {bad_length_where}"
+            )
+            missing_profile_where = (
+                f"{credit} AND p.`id` IS NULL AND NOT ({bad_length_where})"
+            )
+            missing_profile = _scalar(
+                cur, f"SELECT COUNT(*) {base} WHERE {missing_profile_where}"
+            )
+            pending_where = (
+                f"{credit} AND p.`id` IS NOT NULL "
+                "AND (t.`subject_key` IS NULL OR t.`subject_key` = '')"
+            )
+            pending = _scalar(cur, f"SELECT COUNT(*) {base} WHERE {pending_where}")
+            mismatch_where = (
+                f"{credit} AND p.`id` IS NOT NULL "
+                "AND t.`subject_key` IS NOT NULL AND t.`subject_key` <> '' "
+                "AND CHAR_LENGTH(t.`subject_key`) = 36 "
+                "AND t.`subject_key` <> p.`subject_key`"
+            )
+            mismatch = _scalar(cur, f"SELECT COUNT(*) {base} WHERE {mismatch_where}")
+            linked_where = (
+                f"{credit} AND p.`id` IS NOT NULL "
+                "AND t.`subject_key` IS NOT NULL AND t.`subject_key` <> '' "
+                "AND CHAR_LENGTH(t.`subject_key`) = 36 "
+                "AND t.`subject_key` = p.`subject_key`"
+            )
+            linked = _scalar(cur, f"SELECT COUNT(*) {base} WHERE {linked_where}")
+            unlinked_where = (
+                "NOT (" + credit + ") "
+                "AND (t.`subject_key` IS NULL OR t.`subject_key` = '')"
+            )
+            unlinked = _scalar(cur, f"SELECT COUNT(*) {base} WHERE {unlinked_where}")
+            subject_only_where = (
+                "NOT (" + credit + ") "
+                "AND t.`subject_key` IS NOT NULL AND t.`subject_key` <> '' "
+                "AND CHAR_LENGTH(t.`subject_key`) = 36"
+            )
+            subject_only = _scalar(
+                cur, f"SELECT COUNT(*) {base} WHERE {subject_only_where}"
+            )
+            samples = {
+                "missing_profile": _sample_rows(cur, table, missing_profile_where),
+                "pending_backfill": _sample_rows(cur, table, pending_where),
+                "mismatch": _sample_rows(cur, table, mismatch_where),
+                "bad_length": _sample_rows(cur, table, bad_length_where),
+            }
+        else:
+            # 新装库没有历史 credit_code 列，无法按外部标识核对，只做结构检查。
+            bad_length = _scalar(
+                cur, f"SELECT COUNT(*) FROM `{table}` t WHERE {bad_length_where}"
+            )
+            linked = 0
+            mismatch = 0
+            missing_profile = 0
+            pending = 0
+            unlinked = _scalar(
+                cur,
+                f"SELECT COUNT(*) FROM `{table}` t "
+                "WHERE t.`subject_key` IS NULL OR t.`subject_key` = ''",
+            )
+            subject_only = _scalar(
+                cur,
+                f"SELECT COUNT(*) FROM `{table}` t "
+                "WHERE t.`subject_key` IS NOT NULL AND t.`subject_key` <> '' "
+                "AND CHAR_LENGTH(t.`subject_key`) = 36",
+            )
+            samples = {
+                "missing_profile": [],
+                "pending_backfill": [],
+                "mismatch": [],
+                "bad_length": _sample_rows(cur, table, bad_length_where),
+            }
+
+        classified = (
+            linked
+            + unlinked
+            + subject_only
+            + missing_profile
+            + pending
+            + mismatch
+            + bad_length
+        )
         result["tables"][table] = {
             "rows": rows,
-            "subject_key_non_null": non_null,
-            "subject_key_distinct": distinct,
+            "has_credit_column": has_credit,
+            "linked": linked,
+            "unlinked_normal": unlinked,
+            "subject_only": subject_only,
+            "missing_profile": missing_profile,
+            "pending_backfill": pending,
             "mismatch": mismatch,
-            "orphans": orphans,
-            "bad_length": bad_len,
+            "bad_length": bad_length,
+            "classified": classified,
+            "unclassified": rows - classified,
+            "subject_key_non_null": subject_non_null,
+            "subject_key_distinct": distinct,
+            "samples": samples,
         }
     return result
