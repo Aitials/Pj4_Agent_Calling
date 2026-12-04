@@ -371,7 +371,7 @@ def build_customer_agent(record: dict):
         analysis_id = analysis_repo.save_analysis(
             lead_brief_id=lead_brief_id,
             record_id=record_id,
-            subject_key=subject_key or "UNKNOWN",
+            subject_key=subject_key or None,
             customer_phone=customer_phone,
             intent_level=payload.intent_level,
             reason=payload.reason,

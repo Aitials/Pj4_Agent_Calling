@@ -6,6 +6,7 @@ import logging
 from datetime import datetime, timedelta
 
 from app.callback.parsers import CallRecordEvent, parse_payload
+from app.core.ids import is_subject_key
 from app.repositories import call_record_repo
 from app.services import ingest
 
@@ -13,7 +14,7 @@ log = logging.getLogger("aicc_callback.service")
 
 RECORD_TTL_DAYS = 90
 
-_SUBJECT_KEYS = ("subject_key", "credit_code", "creditCode", "统一社会信用代码", "信用代码")
+_SUBJECT_KEYS = ("subject_key",)
 _JOB_KEYS = ("local_job_no", "localJobNo", "任务编号", "我方任务编号")
 
 
@@ -27,8 +28,10 @@ def handle_plaintext(plaintext: str) -> dict | None:
 
 def handle_event(event: CallRecordEvent) -> dict:
     """单个通话记录事件入库，返回便于日志与自检的摘要。"""
-    subject_key = _pick(event.properties, _SUBJECT_KEYS)
+    candidate = _pick(event.properties, _SUBJECT_KEYS)
+    subject_key = candidate if is_subject_key(candidate) else None
     if not subject_key:
+        # PHASE3_TEMPORARY：号码一对多匹配在阶段三改为返回全部主体并进入待关联
         subject_key = call_record_repo.find_subject_key_by_phone(event.customer_phone)
     local_job_no = _pick(event.properties, _JOB_KEYS)
 

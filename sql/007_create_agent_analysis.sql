@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS `agent_analysis` (
   `lead_brief_id`     BIGINT UNSIGNED DEFAULT NULL            COMMENT '关联 lead_brief.id',
   `version`          INT UNSIGNED    NOT NULL DEFAULT 1       COMMENT '同一条通话的分析版本号',
   `record_id`        VARCHAR(64)     NOT NULL                COMMENT '关联 call_record.record_id',
-  `subject_key`      VARCHAR(32)     DEFAULT NULL            COMMENT '所属主体业务键（企业版=统一社会信用代码）',
+  `subject_key`      VARCHAR(36)     DEFAULT NULL            COMMENT '所属主体业务键（UUID v4）',
   `customer_phone`   VARCHAR(32)     NOT NULL                COMMENT '被叫号码',
   `intent_level`     VARCHAR(16)     NOT NULL                COMMENT '意向等级：HIGH/MEDIUM/LOW/INVALID',
   `reason`           VARCHAR(512)    DEFAULT NULL            COMMENT '意向等级判定理由',

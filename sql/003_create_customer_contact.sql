@@ -7,7 +7,7 @@ USE `agent_calling`;
 
 CREATE TABLE IF NOT EXISTS `customer_contact` (
   `id`               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '本地自增主键',
-  `subject_key`      VARCHAR(32)     NOT NULL                COMMENT '所属主体业务键（企业版=统一社会信用代码）',
+  `subject_key`      VARCHAR(36)     NOT NULL                COMMENT '所属主体业务键（UUID v4）',
   `phone`            VARCHAR(32)     NOT NULL                COMMENT '规范化电话号码，唯一',
   `phone_type`       VARCHAR(16)     NOT NULL DEFAULT 'MOBILE' COMMENT '号码类型：MOBILE手机 / LANDLINE固话',
   `phone_source`     VARCHAR(32)     DEFAULT NULL            COMMENT '号码来源：VALID_CELL_PHONES有效手机号/MORE_PHONE更多电话/MANUAL人工补录/UNKNOWN来源不明',

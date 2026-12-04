@@ -160,14 +160,15 @@ def split_phone_cells(row: dict[str, str | None]) -> list[tuple[str, str]]:
 # ===== SQL =====
 UPSERT_PROFILE = """
 INSERT INTO customer_profile (
-    credit_code, company_name, registration_status, legal_person,
+    subject_key, credit_code, company_name, registration_status, legal_person,
     registered_capital, established_at, approved_at,
     province, city, county, region, address, website,
     tax_no, registration_no, org_code, insured_count,
     econ_kind, industry, original_name, english_name, business_scope,
     source_channel, first_batch_no, raw_json
-) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
 ON DUPLICATE KEY UPDATE
+    subject_key         = COALESCE(subject_key, VALUES(subject_key)),
     company_name        = IF(VALUES(company_name)        <> '', VALUES(company_name),        company_name),
     registration_status = IF(VALUES(registration_status) <> '', VALUES(registration_status), registration_status),
     legal_person        = IF(VALUES(legal_person)        <> '', VALUES(legal_person),        legal_person),
@@ -238,12 +239,15 @@ def build_profile_values(row: dict, batch_no: str, raw_json: str) -> tuple | Non
     if not credit_code or not company_name:
         return None  # 缺主键，跳过
 
+    subject_key = str(uuid.uuid4())
+
     province = _clean_text(row.get("所属省份"))
     city = _clean_text(row.get("所属城市"))
     region_parts = [p for p in (province, city) if p]
     region = "".join(region_parts) if region_parts else None
 
     return (
+        subject_key,
         credit_code,
         company_name,
         _clean_text(row.get("登记状态")),
@@ -352,8 +356,8 @@ def main() -> int:
     contact_values_batch: list[tuple] = []          # 号码 upsert 批量
     file_credit_codes: set[str] = set()             # 本文件出现过的信用代码（企业去重）
     company_dedup: dict[str, bool] = {}             # 信用代码 → 是否已收集
-    file_phones: dict[str, str] = {}                # 本文件规范化号码 → 所属 credit_code
-    phone_conflicts: list[tuple[str, str, str]] = []  # 号码冲突记录 (phone, 文件企业, 库内企业)
+    file_phones: dict[str, str] = {}                # 本文件规范化号码 → 所属 subject_key
+    phone_conflicts: list[tuple[str, str, str]] = []  # 号码冲突记录 (phone, 文件主体, 库内主体)
     invalid_rows: list[int] = []                    # 无效行号（缺关键字段）
     file_invalid_phones: list[int] = []             # 本文件内号码冲突
 
@@ -369,6 +373,11 @@ def main() -> int:
         cur.execute("SELECT subject_key, phone FROM customer_contact")
         # 库内号码 → 所属 subject_key
         db_phone_owner: dict[str, str] = {p: c for c, p in cur.fetchall()}
+        cur.execute("SELECT credit_code, subject_key FROM customer_profile")
+        # 库内信用代码 → 已存在的主体 ID（重复导入时复用）
+        db_subject_by_credit: dict[str, str] = {
+            str(c): str(s) for c, s in cur.fetchall() if c and s
+        }
         cur.close()
     except pymysql.MySQLError as exc:
         print(f"[读取库内号码失败] {exc}")
@@ -390,7 +399,9 @@ def main() -> int:
             print(f"  [无效] 行 {idx}：缺信用代码或企业名称，跳过")
             continue
 
-        credit_code = values[0]
+        subject_key = db_subject_by_credit.get(credit_code) or values[0]
+        values = (subject_key, *values[1:])
+        credit_code = values[1]
         if credit_code in company_dedup:
             print(f"  [文件内重复企业] 行 {idx} 信用代码 {credit_code}，跳过")
             continue
@@ -407,22 +418,22 @@ def main() -> int:
                 continue
             seen_in_company.add(phone)
 
-            # 冲突 1：本文件另一企业已声明此号码
+            # 冲突 1：本文件另一主体已声明此号码
             if phone in file_phones:
                 owner = file_phones[phone]
-                if owner != credit_code:
-                    phone_conflicts.append((phone, credit_code, f"文件内 {owner}"))
+                if owner != subject_key:
+                    phone_conflicts.append((phone, subject_key, f"文件内 {owner}"))
                     continue
-            file_phones.setdefault(phone, credit_code)
+            file_phones.setdefault(phone, subject_key)
 
-            # 冲突 2：库内已归属其他企业
+            # 冲突 2：库内已归属其他主体
             db_owner = db_phone_owner.get(phone)
-            if db_owner and db_owner != credit_code:
-                phone_conflicts.append((phone, credit_code, db_owner))
+            if db_owner and db_owner != subject_key:
+                phone_conflicts.append((phone, subject_key, db_owner))
                 continue
 
             contact_values_batch.append((
-                credit_code,
+                subject_key,
                 phone,
                 _classify_phone(phone),
                 src,
@@ -444,7 +455,7 @@ def main() -> int:
     print(f"  无效行：{len(invalid_rows)}（行号 {invalid_rows}）")
     print(f"  号码归属冲突：{conflict_count} 条")
     for phone, file_owner, db_owner in phone_conflicts:
-        print(f"    - {phone}：本文件归属 {file_owner}，数据库归属 {db_owner}，跳过")
+        print(f"    - {phone}：本文件主体 {file_owner}，数据库主体 {db_owner}，跳过")
 
     if args.dry_run:
         conn.close()

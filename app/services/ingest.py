@@ -47,7 +47,7 @@ def persist_record(
         should_notify = bool(should_notify and subject_key)
 
     # 企业名称在事务外读取：它只读、且不属于本次入库要修改的行
-    company_name = customer_repo.get_company_name(subject_key) if should_notify else None
+    company_name = customer_repo.get_subject_name(subject_key) if should_notify else None
 
     conn = customer_repo.connect()
     notice_id: int | None = None

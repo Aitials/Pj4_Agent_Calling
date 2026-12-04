@@ -1,32 +1,46 @@
-"""036：公共表主体字段解耦（credit_code → subject_key）。
+"""036：公共表主体字段解耦（最终设计）。
 
-适用范围：agent_calling 存量库；与《最小模板版》036 对齐。
-内容：
-    1. customer_contact: credit_code→subject_key；uk_phone→uk_subject_phone；索引改名
-    2. call_record: credit_code→subject_key；idx_credit_time→idx_subject_time
-    3. lead_brief: credit_code→subject_key；idx_credit_code→idx_subject_key
-    4. agent_analysis: credit_code→subject_key；idx_credit→idx_subject；放宽为空
-    5. dispatch_notice: credit_code→subject_key；company_name→subject_name；放宽为空
-    6. import_batch: company_count→subject_count；新增 subject_type
+原则：
+    - subject_key = 本地生成 UUID v4，VARCHAR(36)，不是 credit_code。
+    - customer_profile 同时保留 subject_key（内部 ID）与 credit_code（外部业务标识）。
+    - 公共表新增 subject_key，按 credit_code 关联企业档案回填；保留 credit_code 作为迁移期历史列。
+    - 只填空值，不覆盖已有 subject_key；可重复执行。
 
-脚本可重复执行：列/索引已存在时跳过。
-企业版 subject_key 直接沿用 credit_code，不做额外映射。
+适用：尚未执行过旧 036 的库；已执行旧 036 的库由 038 纠偏（两者复用同一套幂等逻辑）。
 
 用法：
     .venv\\Scripts\\python.exe sql\\036_decouple_public_subject_key.py
+    .venv\\Scripts\\python.exe sql\\036_decouple_public_subject_key.py --fail-after 4
 """
 
 from __future__ import annotations
 
+import argparse
+import json
 import sys
+from datetime import datetime
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
+sys.path.insert(0, str(PROJECT_ROOT / "sql"))
 
 import pymysql  # noqa: E402
 
 from app.core.config import get_env  # noqa: E402
+from _subject_key_fix_lib import (  # noqa: E402
+    audit,
+    ensure_dispatch_subject_name,
+    ensure_import_batch,
+    ensure_migration_log,
+    ensure_profile_subject_key,
+    relax_legacy_credit,
+    rework_public_table,
+)
+
+VERSION = "036"
+OUT_DIR = PROJECT_ROOT / "state" / "migrations" / "20261204_fix"
+TABLES = ("customer_contact", "call_record", "lead_brief", "agent_analysis", "dispatch_notice")
 
 
 def build_config() -> dict:
@@ -41,144 +55,137 @@ def build_config() -> dict:
     }
 
 
-def columns(cur, table: str) -> set[str]:
-    cur.execute(
-        "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
-        "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=%s",
-        (table,),
-    )
-    return {row["COLUMN_NAME"] for row in cur.fetchall()}
-
-
-def indexes(cur, table: str) -> set[str]:
-    cur.execute(
-        "SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS "
-        "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=%s",
-        (table,),
-    )
-    return {row["INDEX_NAME"] for row in cur.fetchall()}
-
-
-def rename_column(cur, table: str, old: str, new: str) -> None:
-    cols = columns(cur, table)
-    if old in cols and new not in cols:
-        cur.execute(f"ALTER TABLE `{table}` RENAME COLUMN `{old}` TO `{new}`")
-        print(f"  - {table}.{old} → {new}")
-    elif new in cols:
-        print(f"  = {table}.{new} 已存在，跳过改名")
-    else:
-        raise RuntimeError(f"{table} 缺少 {old} / {new}，无法改名")
-
-
-def rename_index(cur, table: str, old: str, new: str) -> None:
-    idx = indexes(cur, table)
-    if old in idx and new not in idx:
-        cur.execute(f"ALTER TABLE `{table}` RENAME INDEX `{old}` TO `{new}`")
-        print(f"  - {table} 索引 {old} → {new}")
-    elif new in idx:
-        print(f"  = {table} 索引 {new} 已存在，跳过")
-    else:
-        print(f"  ! {table} 索引 {old} 不存在，跳过")
-
-
-def drop_index(cur, table: str, name: str) -> None:
-    if name in indexes(cur, table):
-        cur.execute(f"ALTER TABLE `{table}` DROP INDEX `{name}`")
-        print(f"  - {table} 删除索引 {name}")
-
-
-def add_unique_index(cur, table: str, name: str, cols: str) -> None:
-    if name not in indexes(cur, table):
-        cur.execute(f"ALTER TABLE `{table}` ADD UNIQUE KEY `{name}` ({cols})")
-        print(f"  + {table} 新增唯一键 {name} ({cols})")
-    else:
-        print(f"  = {table} 唯一键 {name} 已存在，跳过")
-
-
-def modify(cur, table: str, column_def: str) -> None:
-    cur.execute(f"ALTER TABLE `{table}` MODIFY COLUMN {column_def}")
-    print(f"  ~ {table} 调整字段：{column_def.split()[0]}")
-
-
 def main() -> int:
+    parser = argparse.ArgumentParser(description="036 公共表主体字段解耦")
+    parser.add_argument("--fail-after", type=int, default=0, help="调试用：完成第 N 步后注入失败")
+    args = parser.parse_args()
+
     if not build_config()["password"]:
         print("缺少 MYSQL_PASSWORD，请在 .env 中配置")
         return 1
+
+    db_name = build_config()["database"]
     conn = pymysql.connect(**build_config(), cursorclass=pymysql.cursors.DictCursor)
+    step = 0
+
+    def checkpoint() -> None:
+        nonlocal step
+        step += 1
+        if args.fail_after and step == args.fail_after:
+            raise RuntimeError(f"INJECTED_FAILURE after step {step}")
+
     try:
         with conn.cursor() as cur:
-            print("=== 036 公共表解耦开始 ===")
+            print("=== 036 公共表主体解耦开始 ===")
+            ensure_migration_log(cur)
+            conn.commit()
 
-            print("[1/6] customer_contact")
-            rename_column(cur, "customer_contact", "credit_code", "subject_key")
-            drop_index(cur, "customer_contact", "uk_phone")
-            add_unique_index(cur, "customer_contact", "uk_subject_phone", "`subject_key`, `phone`")
-            rename_index(cur, "customer_contact", "idx_credit_code", "idx_subject_key")
-            modify(
+            ensure_profile_subject_key(cur, VERSION)
+            conn.commit()
+            checkpoint()
+
+            ensure_import_batch(cur, VERSION)
+            conn.commit()
+            checkpoint()
+
+            rework_public_table(
                 cur,
+                VERSION,
                 "customer_contact",
-                "`subject_key` VARCHAR(32) NOT NULL COMMENT '所属主体业务键（企业版=统一社会信用代码）'",
+                nullable=False,
+                legacy_index="idx_credit_code",
+                subject_index="idx_subject_key",
+                unique_index="uk_subject_phone",
             )
+            conn.commit()
+            checkpoint()
 
-            print("[2/6] call_record")
-            rename_column(cur, "call_record", "credit_code", "subject_key")
-            rename_index(cur, "call_record", "idx_credit_time", "idx_subject_time")
-            modify(
+            rework_public_table(
                 cur,
+                VERSION,
                 "call_record",
-                "`subject_key` VARCHAR(32) DEFAULT NULL COMMENT '所属主体业务键（企业版=统一社会信用代码）；未匹配时为空'",
+                nullable=True,
+                legacy_index="idx_credit_time",
+                legacy_columns_sql="`credit_code`, `call_time`",
+                legacy_expected=("credit_code", "call_time"),
+                subject_index="idx_subject_time",
+                subject_columns_sql="`subject_key`, `call_time`",
+                subject_expected=("subject_key", "call_time"),
             )
+            conn.commit()
+            checkpoint()
 
-            print("[3/6] lead_brief")
-            rename_column(cur, "lead_brief", "credit_code", "subject_key")
-            rename_index(cur, "lead_brief", "idx_credit_code", "idx_subject_key")
-            modify(
+            rework_public_table(
                 cur,
+                VERSION,
                 "lead_brief",
-                "`subject_key` VARCHAR(32) DEFAULT NULL COMMENT '主体业务键（企业版=统一社会信用代码）'",
+                nullable=True,
+                legacy_index="idx_credit_code",
+                subject_index="idx_subject_key",
             )
+            conn.commit()
+            checkpoint()
 
-            print("[4/6] agent_analysis")
-            rename_column(cur, "agent_analysis", "credit_code", "subject_key")
-            rename_index(cur, "agent_analysis", "idx_credit", "idx_subject")
-            modify(
+            rework_public_table(
                 cur,
+                VERSION,
                 "agent_analysis",
-                "`subject_key` VARCHAR(32) DEFAULT NULL COMMENT '所属主体业务键（企业版=统一社会信用代码）'",
+                nullable=True,
+                legacy_index="idx_credit",
+                subject_index="idx_subject",
             )
+            conn.commit()
+            checkpoint()
 
-            print("[5/6] dispatch_notice")
-            rename_column(cur, "dispatch_notice", "credit_code", "subject_key")
-            rename_column(cur, "dispatch_notice", "company_name", "subject_name")
-            modify(
+            ensure_dispatch_subject_name(cur, VERSION)
+            rework_public_table(
                 cur,
+                VERSION,
                 "dispatch_notice",
-                "`subject_key` VARCHAR(32) DEFAULT NULL COMMENT '主体业务键（企业版=统一社会信用代码）'",
+                nullable=True,
             )
-            modify(
-                cur,
-                "dispatch_notice",
-                "`subject_name` VARCHAR(200) DEFAULT NULL COMMENT '主体名称，冗余用于卡片展示'",
-            )
+            conn.commit()
+            checkpoint()
 
-            print("[6/6] import_batch")
-            rename_column(cur, "import_batch", "company_count", "subject_count")
-            if "subject_type" not in columns(cur, "import_batch"):
-                cur.execute(
-                    "ALTER TABLE `import_batch` ADD COLUMN `subject_type` VARCHAR(16) DEFAULT NULL "
-                    "COMMENT '主体类型：ENTERPRISE/BASIC/VEHICLE' AFTER `subject_count`"
-                )
-                print("  + import_batch 新增 subject_type")
-            else:
-                print("  = import_batch.subject_type 已存在，跳过")
+            for table in TABLES:
+                relax_legacy_credit(cur, table)
+            conn.commit()
 
-        conn.commit()
-        print("=== 036 完成 ===")
-        return 0
+            result = audit(cur, TABLES)
+            result["captured_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            result["database"] = db_name
+            OUT_DIR.mkdir(parents=True, exist_ok=True)
+            out = OUT_DIR / f"{VERSION}_audit_{db_name}.json"
+            out.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            print(f"审计输出：{out}")
+
+            bad = [
+                table
+                for table, item in result["tables"].items()
+                if item["mismatch"] or item["bad_length"]
+            ]
+            if bad:
+                print(f"[036 失败] 主体映射异常：{bad}")
+                return 1
+            print("=== 036 完成 ===")
+            return 0
     except Exception as exc:  # noqa: BLE001
         conn.rollback()
+        try:
+            with conn.cursor() as cur:
+                ensure_migration_log(cur)
+                cur.execute(
+                    "INSERT INTO `schema_migration_log` "
+                    "(`version`,`step`,`status`,`finished_at`,`error`) "
+                    "VALUES (%s,'migration','FAILED',NOW(),%s)",
+                    (VERSION, str(exc)[:4000]),
+                )
+            conn.commit()
+        except Exception:  # noqa: BLE001
+            pass
         print(f"\n[036 失败] {type(exc).__name__}: {exc}")
-        print("请先执行 036_rollback_public_subject_key.py 恢复，再排查原因。")
+        print("已完成步骤记录在 schema_migration_log；请执行 036_rollback 或用备份恢复。")
         return 1
     finally:
         conn.close()

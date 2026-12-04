@@ -110,7 +110,8 @@ def normalize_phone(phone: str) -> str:
 def find_subject_key_by_phone(phone: str) -> str | None:
     """按号码反查主体业务键；查不到返回 None。
 
-    阶段二保持单条返回；号码一对多匹配与待关联逻辑在阶段三改造。
+    PHASE3_TEMPORARY：当前 ORDER BY ... LIMIT 1，阶段三改为返回全部主体，
+    多个匹配时进入待关联，禁止随机取第一条。
     """
     compact = normalize_phone(phone)
     if not compact:

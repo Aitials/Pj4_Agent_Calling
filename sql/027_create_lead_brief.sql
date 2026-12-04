@@ -8,7 +8,7 @@ USE `agent_calling`;
 CREATE TABLE IF NOT EXISTS `lead_brief` (
   `id`            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '本地自增主键',
   `record_id`     VARCHAR(64)     NOT NULL                COMMENT '关联 call_record.record_id，唯一',
-  `subject_key`   VARCHAR(32)     DEFAULT NULL            COMMENT '主体业务键（企业版=统一社会信用代码）',
+  `subject_key`   VARCHAR(36)     DEFAULT NULL            COMMENT '主体业务键（UUID v4）',
   `intent_code`   INT             DEFAULT NULL            COMMENT '触发时的意向 code 快照',
   `analysis_id`   BIGINT UNSIGNED DEFAULT NULL            COMMENT '当前有效分析结果 agent_analysis.id',
   `status`        VARCHAR(16)     NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/PROCESSING/RETRY/DONE/FAILED/TIMEOUT',

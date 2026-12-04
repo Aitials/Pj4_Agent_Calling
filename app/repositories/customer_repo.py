@@ -19,6 +19,7 @@ from pymysql.cursors import DictCursor
 from app.core.config import get_env
 
 PROFILE_COLUMNS = [
+    "subject_key",
     "credit_code",
     "company_name",
     "legal_person",
@@ -141,7 +142,7 @@ def _query_profiles_by_phone(phone: str, limit: int) -> list[dict]:
     sql = (
         f"SELECT {columns} "
         "FROM `customer_profile` AS p "
-        "INNER JOIN `customer_contact` AS c ON c.`subject_key` = p.`credit_code` "
+        "INNER JOIN `customer_contact` AS c ON c.`subject_key` = p.`subject_key` "
         "WHERE c.`phone` = %s OR REPLACE(c.`phone`, '-', '') = %s "
         "ORDER BY p.`created_at` DESC, p.`id` DESC "
         "LIMIT %s"
@@ -223,10 +224,10 @@ def search_customers(keyword: str, limit: int = 10) -> list[dict]:
     if not rows:
         return []
 
-    contacts = _fetch_contacts([str(row.get("credit_code") or "") for row in rows])
+    contacts = _fetch_contacts([str(row.get("subject_key") or "") for row in rows])
     for row in rows:
-        code = str(row.get("credit_code") or "")
-        row["contacts"] = contacts.get(code, [])
+        key = str(row.get("subject_key") or "")
+        row["contacts"] = contacts.get(key, [])
         row["match_type"] = match_type
     return rows
 
@@ -240,7 +241,7 @@ def get_contact_guard(phone: str) -> dict | None:
         "SELECT c.`is_blacklist`, c.`block_reason`, "
         "       p.`is_blacklist` AS `profile_blacklist` "
         "FROM `customer_contact` AS c "
-        "LEFT JOIN `customer_profile` AS p ON p.`credit_code` = c.`subject_key` "
+        "LEFT JOIN `customer_profile` AS p ON p.`subject_key` = c.`subject_key` "
         "WHERE c.`phone` = %s LIMIT 1"
     )
     conn = connect()
@@ -282,17 +283,17 @@ def mark_contact_blocked(phone: str, reason: str, conn=None) -> int:
             conn.close()
 
 
-def get_company_name(credit_code: str) -> str | None:
-    """按信用代码取企业名称，供通知卡片展示。"""
-    code = (credit_code or "").strip()
-    if not code:
+def get_subject_name(subject_key: str) -> str | None:
+    """按主体业务键取主体名称，供通知卡片展示。"""
+    key = (subject_key or "").strip()
+    if not key:
         return None
     conn = connect()
     try:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT `company_name` FROM `customer_profile` WHERE `credit_code` = %s LIMIT 1",
-                (code,),
+                "SELECT `company_name` FROM `customer_profile` WHERE `subject_key` = %s LIMIT 1",
+                (key,),
             )
             row = cur.fetchone()
             return str(row["company_name"]) if row and row.get("company_name") else None
@@ -303,38 +304,38 @@ def get_company_name(credit_code: str) -> str | None:
         conn.close()
 
 
-def get_profile(credit_code: str) -> dict | None:
-    """按统一社会信用代码取企业档案，附带全部关联号码。"""
-    code = (credit_code or "").strip()
-    if not code:
+def get_profile(subject_key: str) -> dict | None:
+    """按主体业务键取企业档案，附带全部关联号码。"""
+    key = (subject_key or "").strip()
+    if not key:
         return None
-    rows = _query_profiles("`credit_code` = %s", (code,), 1)
+    rows = _query_profiles("`subject_key` = %s", (key,), 1)
     if not rows:
         return None
     row = rows[0]
-    row["contacts"] = _fetch_contacts([code]).get(code, [])
+    row["contacts"] = _fetch_contacts([key]).get(key, [])
     return row
 
 
-def refresh_call_aggregates(credit_code: str) -> None:
-    """按 call_record 重算企业通话次数与最近通话时间，重复执行安全。"""
-    code = (credit_code or "").strip()
-    if not code:
+def refresh_call_aggregates(subject_key: str) -> None:
+    """按 call_record 重算主体通话次数与最近通话时间，重复执行安全。"""
+    key = (subject_key or "").strip()
+    if not key:
         return
     sql = (
         "UPDATE `customer_profile` AS p "
         "SET p.`call_times` = ("
-        "      SELECT COUNT(*) FROM `call_record` AS c WHERE c.`subject_key` = p.`credit_code`"
+        "      SELECT COUNT(*) FROM `call_record` AS c WHERE c.`subject_key` = p.`subject_key`"
         "    ), "
         "    p.`last_call_at` = ("
-        "      SELECT MAX(c.`call_time`) FROM `call_record` AS c WHERE c.`subject_key` = p.`credit_code`"
+        "      SELECT MAX(c.`call_time`) FROM `call_record` AS c WHERE c.`subject_key` = p.`subject_key`"
         "    ) "
-        "WHERE p.`credit_code` = %s"
+        "WHERE p.`subject_key` = %s"
     )
     conn = connect()
     try:
         with conn.cursor() as cur:
-            cur.execute(sql, (code,))
+            cur.execute(sql, (key,))
         conn.commit()
     except pymysql.MySQLError as exc:
         conn.rollback()

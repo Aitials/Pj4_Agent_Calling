@@ -31,7 +31,7 @@ DROP_SQL = f"DROP TABLE IF EXISTS `{TABLE}`"
 CREATE_SQL = """
 CREATE TABLE `dispatch_notice` (
   `id`                    BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '本地自增主键',
-  `subject_key`           VARCHAR(32)     DEFAULT NULL            COMMENT '主体业务键（企业版=统一社会信用代码）',
+  `subject_key`           VARCHAR(36)     DEFAULT NULL            COMMENT '主体业务键（UUID v4）',
   `subject_name`          VARCHAR(200)    DEFAULT NULL            COMMENT '主体名称，冗余用于卡片展示',
   `trigger_record_id`     VARCHAR(64)     NOT NULL                COMMENT '触发本次通知的通话记录 ID，唯一',
   `trigger_phone`         VARCHAR(32)     DEFAULT NULL            COMMENT '触发通知的号码',

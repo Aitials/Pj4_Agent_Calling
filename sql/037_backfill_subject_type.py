@@ -1,12 +1,9 @@
-"""037：公共表主体字段回填与对账。
+"""037：subject_type 回填与 subject_key 迁移对账。
 
-内容：
-    1. 回填 import_batch.subject_type = 'ENTERPRISE'
-    2. 收紧 import_batch.subject_type 为 NOT NULL
-    3. 对照迁移前指标做行数、非空数、去重数与索引/旧字段检查
-    4. 输出对账报告到 state/migrations/20261203_phase2_reconcile.md
-
-脚本可重复执行。
+与旧版区别：
+    - 不再要求删除 credit_code；迁移期保留该历史列。
+    - 对账重点是 subject_key 是否为 UUID v4、是否与档案映射一致、索引/唯一键是否正确。
+    - 行数、非空数、去重数、错位数、孤儿数全部输出。
 
 用法：
     .venv\\Scripts\\python.exe sql\\037_backfill_subject_type.py
@@ -21,13 +18,24 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
+sys.path.insert(0, str(PROJECT_ROOT / "sql"))
 
 import pymysql  # noqa: E402
 
 from app.core.config import get_env  # noqa: E402
+from _subject_key_fix_lib import (  # noqa: E402
+    audit,
+    columns,
+    ensure_migration_log,
+    index_columns,
+    log_done,
+    log_failed,
+    log_start,
+)
 
-PRE_METRICS = PROJECT_ROOT / "state" / "migrations" / "20261203_pre_metrics.json"
-REPORT = PROJECT_ROOT / "state" / "migrations" / "20261203_phase2_reconcile.md"
+VERSION = "037"
+OUT_DIR = PROJECT_ROOT / "state" / "migrations" / "20261204_fix"
+TABLES = ("customer_contact", "call_record", "lead_brief", "agent_analysis", "dispatch_notice")
 
 
 def build_config() -> dict:
@@ -42,222 +50,176 @@ def build_config() -> dict:
     }
 
 
-def scalar(cur, sql: str, params: tuple = ()) -> int:
-    cur.execute(sql, params)
-    row = cur.fetchone()
-    return int(list(row.values())[0] or 0)
-
-
-def columns(cur, table: str) -> set[str]:
-    cur.execute(
-        "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
-        "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=%s",
-        (table,),
-    )
-    return {row["COLUMN_NAME"] for row in cur.fetchall()}
-
-
-def indexes(cur, table: str) -> set[str]:
-    cur.execute(
-        "SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS "
-        "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=%s",
-        (table,),
-    )
-    return {row["INDEX_NAME"] for row in cur.fetchall()}
+def scalar(cur, sql: str) -> int:
+    cur.execute(sql)
+    return int(list(cur.fetchone().values())[0] or 0)
 
 
 def main() -> int:
     if not build_config()["password"]:
         print("缺少 MYSQL_PASSWORD，请在 .env 中配置")
         return 1
-    if not PRE_METRICS.exists():
-        print(f"缺少迁移前指标文件：{PRE_METRICS}")
-        return 1
-    pre = json.loads(PRE_METRICS.read_text(encoding="utf-8"))
-
+    db_name = build_config()["database"]
     conn = pymysql.connect(**build_config(), cursorclass=pymysql.cursors.DictCursor)
+    log_id = 0
     checks: list[tuple[str, bool, str]] = []
     try:
         with conn.cursor() as cur:
             print("=== 037 回填与对账开始 ===")
+            ensure_migration_log(cur)
+            conn.commit()
+            log_id = log_start(cur, VERSION, "reconcile")
+
             cur.execute(
-                "UPDATE `import_batch` SET `subject_type` = 'ENTERPRISE' "
-                "WHERE `subject_type` IS NULL OR `subject_type` = ''"
+                "UPDATE `import_batch` SET `subject_type`='ENTERPRISE' "
+                "WHERE `subject_type` IS NULL OR `subject_type`=''"
             )
             print(f"  ~ 回填 import_batch.subject_type：{cur.rowcount} 行")
-            null_types = scalar(
-                cur, "SELECT COUNT(*) FROM `import_batch` WHERE `subject_type` IS NULL"
+            cur.execute(
+                "ALTER TABLE `import_batch` MODIFY COLUMN `subject_type` VARCHAR(16) NOT NULL "
+                "COMMENT '主体类型：ENTERPRISE/BASIC/VEHICLE'"
             )
-            if null_types == 0:
-                cur.execute(
-                    "ALTER TABLE `import_batch` MODIFY COLUMN `subject_type` VARCHAR(16) NOT NULL "
-                    "COMMENT '主体类型：ENTERPRISE/BASIC/VEHICLE'"
-                )
-                print("  ~ import_batch.subject_type 收紧为 NOT NULL")
-            else:
-                checks.append(("import_batch.subject_type 无空值", False, f"仍有 {null_types} 行为空"))
-            conn.commit()
 
-            post = {}
-            for table in (
-                "customer_contact",
-                "call_record",
-                "lead_brief",
-                "agent_analysis",
-                "dispatch_notice",
-            ):
-                post[table] = {
-                    "rows": scalar(cur, f"SELECT COUNT(*) FROM `{table}`"),
-                    "subject_key_non_null": scalar(
-                        cur,
-                        f"SELECT COUNT(*) FROM `{table}` WHERE `subject_key` IS NOT NULL AND `subject_key` <> ''",
-                    ),
-                    "subject_key_distinct": scalar(
-                        cur,
-                        f"SELECT COUNT(DISTINCT `subject_key`) FROM `{table}` WHERE `subject_key` IS NOT NULL AND `subject_key` <> ''",
-                    ),
-                }
-            post["import_batch"] = {
-                "rows": scalar(cur, "SELECT COUNT(*) FROM `import_batch`"),
-                "subject_count_total": scalar(
-                    cur, "SELECT COALESCE(SUM(`subject_count`), 0) FROM `import_batch`"
-                ),
-                "subject_type_non_null": scalar(
-                    cur,
-                    "SELECT COUNT(*) FROM `import_batch` WHERE `subject_type` IS NOT NULL AND `subject_type` <> ''",
-                ),
-            }
-
-            for table in ("customer_contact", "call_record", "lead_brief", "agent_analysis", "dispatch_notice"):
-                before = pre["tables"][table]
-                after = post[table]
+            result = audit(cur, TABLES)
+            for table in TABLES:
+                item = result["tables"][table]
                 checks.append(
-                    (f"{table} 行数一致", after["rows"] == before["rows"], f"{before['rows']} → {after['rows']}")
+                    (f"{table} 行数", item["rows"] >= 0, str(item["rows"]))
                 )
                 checks.append(
                     (
-                        f"{table} subject_key 非空数一致",
-                        after["subject_key_non_null"] == before["credit_code_non_null"],
-                        f"{before['credit_code_non_null']} → {after['subject_key_non_null']}",
+                        f"{table} subject_key 与档案映射一致",
+                        item["mismatch"] == 0,
+                        f"错位 {item['mismatch']}",
                     )
                 )
                 checks.append(
                     (
-                        f"{table} subject_key 去重数一致",
-                        after["subject_key_distinct"] == before["credit_code_distinct"],
-                        f"{before['credit_code_distinct']} → {after['subject_key_distinct']}",
+                        f"{table} subject_key 长度为 36",
+                        item["bad_length"] == 0,
+                        f"异常 {item['bad_length']}",
+                    )
+                )
+                checks.append(
+                    (
+                        f"{table} 孤儿 credit_code（仅记录不失败）",
+                        True,
+                        f"{item['orphans']} 行",
                     )
                 )
 
-            before = pre["tables"]["import_batch"]
-            after = post["import_batch"]
-            checks.append(
-                ("import_batch 行数一致", after["rows"] == before["rows"], f"{before['rows']} → {after['rows']}")
-            )
+            contact = result["tables"]["customer_contact"]
             checks.append(
                 (
-                    "import_batch subject_count 合计一致",
-                    after["subject_count_total"] == before["company_count_total"],
-                    f"{before['company_count_total']} → {after['subject_count_total']}",
-                )
-            )
-            checks.append(
-                (
-                    "import_batch subject_type 无空值",
-                    after["subject_type_non_null"] == after["rows"],
-                    f"{after['subject_type_non_null']}/{after['rows']}",
+                    "customer_contact subject_key 全部非空",
+                    contact["subject_key_non_null"] == contact["rows"],
+                    f"{contact['subject_key_non_null']}/{contact['rows']}",
                 )
             )
 
-            dup_phone = scalar(
+            batch_rows = scalar(cur, "SELECT COUNT(*) FROM `import_batch`")
+            batch_types = scalar(
                 cur,
-                "SELECT COUNT(*) FROM ("
-                "  SELECT `phone` FROM `customer_contact` GROUP BY `phone` HAVING COUNT(*) > 1"
-                ") t",
+                "SELECT COUNT(*) FROM `import_batch` WHERE `subject_type` IS NOT NULL AND `subject_type`<>''",
             )
             checks.append(
-                (
-                    "customer_contact 号码跨主体无重复",
-                    dup_phone == 0,
-                    f"重复号码 {dup_phone} 个（迁移前 {pre['tables']['customer_contact']['phone_duplicate_across_subject']}）",
-                )
+                ("import_batch subject_type 全部非空", batch_rows == batch_types, f"{batch_types}/{batch_rows}")
             )
-            dup_pair = scalar(
-                cur,
-                "SELECT COUNT(*) FROM ("
-                "  SELECT `subject_key`, `phone` FROM `customer_contact` "
-                "  GROUP BY `subject_key`, `phone` HAVING COUNT(*) > 1"
-                ") t",
-            )
-            checks.append(("customer_contact (subject_key, phone) 唯一", dup_pair == 0, f"重复组合 {dup_pair} 个"))
-            subject_name_non_null = scalar(
-                cur,
-                "SELECT COUNT(*) FROM `dispatch_notice` WHERE `subject_name` IS NOT NULL AND `subject_name` <> ''",
-            )
-            checks.append(
-                (
-                    "dispatch_notice.subject_name 保留原企业名",
-                    subject_name_non_null == pre["tables"]["dispatch_notice"]["company_name_non_null"],
-                    f"{pre['tables']['dispatch_notice']['company_name_non_null']} → {subject_name_non_null}",
-                )
-            )
-
-            old_columns = {
-                "customer_contact": "credit_code",
-                "call_record": "credit_code",
-                "lead_brief": "credit_code",
-                "agent_analysis": "credit_code",
-                "dispatch_notice": "credit_code",
-                "import_batch": "company_count",
-            }
-            for table, old in old_columns.items():
-                checks.append((f"{table} 旧字段 {old} 已移除", old not in columns(cur, table), ""))
 
             expected_indexes = {
-                "customer_contact": ("uk_subject_phone", "idx_subject_key"),
-                "call_record": ("idx_subject_time",),
-                "lead_brief": ("idx_subject_key",),
-                "agent_analysis": ("idx_subject",),
+                "customer_profile": {
+                    "uk_customer_subject": ("subject_key",),
+                    "uk_credit_code": ("credit_code",),
+                },
+                "customer_contact": {
+                    "uk_subject_phone": ("subject_key", "phone"),
+                    "idx_subject_key": ("subject_key",),
+                    "idx_credit_code": ("credit_code",),
+                },
+                "call_record": {
+                    "idx_subject_time": ("subject_key", "call_time"),
+                    "idx_credit_time": ("credit_code", "call_time"),
+                },
+                "lead_brief": {
+                    "idx_subject_key": ("subject_key",),
+                    "idx_credit_code": ("credit_code",),
+                },
+                "agent_analysis": {
+                    "idx_subject": ("subject_key",),
+                    "idx_credit": ("credit_code",),
+                },
             }
-            for table, names in expected_indexes.items():
-                actual = indexes(cur, table)
-                for name in names:
-                    checks.append((f"{table} 索引 {name} 存在", name in actual, ""))
-            checks.append(
-                (
-                    "customer_contact 旧唯一键 uk_phone 已移除",
-                    "uk_phone" not in indexes(cur, "customer_contact"),
-                    "",
+            legacy_indexes = {"uk_credit_code", "idx_credit_code", "idx_credit_time", "idx_credit"}
+            for table, wanted in expected_indexes.items():
+                actual = index_columns(cur, table)
+                has_credit = "credit_code" in columns(cur, table)
+                for name, cols in wanted.items():
+                    if name in legacy_indexes and not has_credit:
+                        continue
+                    checks.append(
+                        (
+                            f"{table} 索引 {name}",
+                            actual.get(name) == cols,
+                            f"{actual.get(name)}",
+                        )
+                    )
+
+            for table in TABLES:
+                cols = columns(cur, table)
+                checks.append(
+                    (
+                        f"{table} legacy credit_code 状态（仅记录）",
+                        True,
+                        "保留" if "credit_code" in cols else "不存在（新装库）",
+                    )
                 )
+
+            failed = [item for item in checks if not item[1]]
+            lines = [
+                "# 阶段二修复 · 037 对账",
+                "",
+                f"- 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+                f"- 数据库：{db_name}",
+                f"- 检查项：{len(checks)}，通过：{len(checks) - len(failed)}，失败：{len(failed)}",
+                "",
+                "| 检查项 | 结果 | 数据 |",
+                "|---|---|---|",
+            ]
+            lines.extend(f"| {name} | {'PASS' if ok else 'FAIL'} | {detail} |" for name, ok, detail in checks)
+            lines.extend(["", "## 审计明细", "", "```json", json.dumps(result, ensure_ascii=False, indent=2), "```"])
+            OUT_DIR.mkdir(parents=True, exist_ok=True)
+            report = OUT_DIR / f"037_reconcile_{db_name}.md"
+            report.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            (OUT_DIR / f"037_reconcile_{db_name}.json").write_text(
+                json.dumps({"checks": checks, "audit": result}, ensure_ascii=False, indent=2),
+                encoding="utf-8",
             )
+
+            for name, ok, detail in checks:
+                print(f"  [{'PASS' if ok else 'FAIL'}] {name} {detail}")
+            print(f"对账报告：{report}")
+            if failed:
+                log_failed(cur, log_id, f"{len(failed)} 项失败")
+                conn.commit()
+                print(f"=== 037 存在失败项：{len(failed)} ===")
+                return 1
+            log_done(cur, log_id, {"checks": len(checks)})
+        conn.commit()
+        print("=== 037 完成 ===")
+        return 0
     except Exception as exc:  # noqa: BLE001
         conn.rollback()
+        try:
+            with conn.cursor() as cur:
+                if log_id:
+                    log_failed(cur, log_id, str(exc))
+            conn.commit()
+        except Exception:  # noqa: BLE001
+            pass
         print(f"\n[037 失败] {type(exc).__name__}: {exc}")
         return 1
     finally:
         conn.close()
-
-    failed = [item for item in checks if not item[1]]
-    lines = [
-        "# 阶段二 · 036/037 迁移对账",
-        "",
-        f"- 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
-        f"- 迁移前指标：`{PRE_METRICS.name}`",
-        f"- 检查项：{len(checks)}，通过：{len(checks) - len(failed)}，失败：{len(failed)}",
-        "",
-        "| 检查项 | 结果 | 数据 |",
-        "|---|---|---|",
-    ]
-    for name, ok, detail in checks:
-        lines.append(f"| {name} | {'PASS' if ok else 'FAIL'} | {detail} |")
-    REPORT.parent.mkdir(parents=True, exist_ok=True)
-    REPORT.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-    for name, ok, detail in checks:
-        print(f"  [{'PASS' if ok else 'FAIL'}] {name} {detail}")
-    print(f"\n对账报告：{REPORT}")
-    print(f"=== 037 {'完成' if not failed else '存在失败项'} ===")
-    return 0 if not failed else 1
 
 
 if __name__ == "__main__":

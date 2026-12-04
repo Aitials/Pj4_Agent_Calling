@@ -15,7 +15,8 @@ USE `agent_calling`;
 
 CREATE TABLE IF NOT EXISTS `customer_profile` (
   `id`                  BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '本地自增主键',
-  `credit_code`         VARCHAR(32)     NOT NULL                COMMENT '统一社会信用代码，企业唯一业务键',
+  `subject_key`         VARCHAR(36)     NOT NULL                COMMENT '本地主体唯一 ID（UUID v4）',
+  `credit_code`         VARCHAR(32)     NOT NULL                COMMENT '统一社会信用代码，企业外部业务标识',
   `company_name`        VARCHAR(200)    NOT NULL                COMMENT '企业名称',
   `original_name`       TEXT            NULL                    COMMENT '曾用名，企查查 OriginalName 原始文本',
   `english_name`        VARCHAR(255)    DEFAULT NULL            COMMENT '英文名，企查查 EnglishName',
@@ -58,6 +59,7 @@ CREATE TABLE IF NOT EXISTS `customer_profile` (
   `last_synced_at`      DATETIME        DEFAULT NULL            COMMENT '最近一次同步/合并时间',
 
   PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_customer_subject` (`subject_key`),
   UNIQUE KEY `uk_credit_code` (`credit_code`),
   KEY `idx_company_name` (`company_name`),
   KEY `idx_region` (`region`),

@@ -148,7 +148,11 @@ def main() -> int:
         check("通话状态归一化", row.get("call_status") not in (None, "", "UNKNOWN"), str(row.get("call_status")))
         check("时长解析", row.get("duration") == 68, str(row.get("duration")))
         check("意向 tag/code", (row.get("intent_level_tag_id"), row.get("intent_level_code")) == (1823, 0))
-        check("subject_key 取自 properties 旧键", row.get("subject_key") == "91330100MA2SELFTEST")
+        check(
+            "credit_code 不再当作 subject_key",
+            not row.get("subject_key") or len(str(row.get("subject_key"))) == 36,
+            str(row.get("subject_key")),
+        )
         check("录音过期日已计算", row.get("record_expire_at") is not None, str(row.get("record_expire_at")))
         transcript = row.get("asr_transcript") or ""
         check("转写已拼接", "加微信不方便" in transcript, f"{len(transcript.splitlines())} 行")

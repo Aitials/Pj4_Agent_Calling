@@ -10,7 +10,7 @@ USE `agent_calling`;
 CREATE TABLE IF NOT EXISTS `call_record` (
   `id`                 BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '本地自增主键',
   `record_id`          VARCHAR(64)     NOT NULL                COMMENT '一知通话记录 ID（callRecordId），唯一幂等键',
-  `subject_key`        VARCHAR(32)     DEFAULT NULL            COMMENT '所属主体业务键（企业版=统一社会信用代码）；号码未匹配到主体时为空',
+  `subject_key`        VARCHAR(36)     DEFAULT NULL            COMMENT '所属主体业务键（UUID v4）；号码未匹配到主体时为空',
   `customer_name`      VARCHAR(128)    DEFAULT NULL            COMMENT '一知回调里的客户名称',
   `customer_phone`     VARCHAR(32)     NOT NULL                COMMENT '被叫客户号码',
   `local_job_no`       VARCHAR(32)     DEFAULT NULL            COMMENT '关联我方任务编号',

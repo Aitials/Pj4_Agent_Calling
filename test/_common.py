@@ -39,7 +39,9 @@ REQUIRED_TABLES = (
     "intent_level_rule",
     "lead_brief",
     "outbound_job",
+    "phone_blocklist",
     "sales_assignee",
+    "subject_blocklist",
     "sync_log",
 )
 
@@ -94,6 +96,9 @@ def read_env(path: Path | None = None) -> dict[str, str]:
         if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
             value = value[1:-1]
         result[key.strip()] = value
+    # 允许用环境变量覆盖目标库，便于在独立测试库执行 db 套件
+    if os.getenv("MYSQL_DATABASE"):
+        result["MYSQL_DATABASE"] = os.getenv("MYSQL_DATABASE", "")
     return result
 
 

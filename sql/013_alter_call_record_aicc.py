@@ -59,7 +59,7 @@ NEW_COLUMNS: dict[str, str] = {
 # 需要调整定义的已有字段
 MODIFY_COLUMNS: dict[str, str] = {
     "subject_key": (
-        "VARCHAR(32) DEFAULT NULL COMMENT '所属主体业务键（企业版=统一社会信用代码）；号码未匹配到主体时为空'"
+        "VARCHAR(36) DEFAULT NULL COMMENT '所属主体业务键（UUID v4）；号码未匹配到主体时为空'"
     ),
     "supplier_level": (
         "VARCHAR(64) DEFAULT NULL COMMENT '一知意向标签名称快照，仅供展示'"
