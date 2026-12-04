@@ -13,6 +13,6 @@ CREATE TABLE IF NOT EXISTS `dispatch_assignee_cursor` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='轮流分配游标';
 
-INSERT INTO `dispatch_assignee_cursor` (`id`, `last_open_id`)
-VALUES (1, NULL)
-ON DUPLICATE KEY UPDATE `id` = `id`;
+-- 游标种子行由 032_alter_dispatch_channel.py 统一写入（INSERT IGNORE feishu 行）。
+-- 此处不再按旧单行结构 INSERT (id, ...)：032 之后主键为 channel，旧 INSERT 会报
+-- Unknown column 'id'，导致 000_init_db.py 在已迁移库上无法重复执行。

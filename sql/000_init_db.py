@@ -235,9 +235,17 @@ def extract_table_comment(stmt: str) -> str:
 
 
 def load_ddl(path: Path) -> list[tuple[str, str | None]]:
-    """读取建表脚本，返回 (语句, 表名) 列表。"""
+    """读取建表脚本，返回 (语句, 表名) 列表。
+
+    忽略脚本内硬编码的 USE 语句：目标库统一由 MYSQL_DATABASE 决定，
+    避免初始化测试库时被静默重定向到主库 agent_calling。
+    """
     text = path.read_text(encoding="utf-8")
-    return [(stmt, extract_table(stmt)) for stmt in split_statements(text)]
+    return [
+        (stmt, extract_table(stmt))
+        for stmt in split_statements(text)
+        if not re.match(r"USE\s+", stmt, re.I)
+    ]
 
 
 def build_config(database: str | None) -> dict:

@@ -24,6 +24,7 @@ CREDIT_A = "SELFTEST-P3-A"
 CREDIT_B = "SELFTEST-P3-B"
 JOB_MAIN = "SELFTEST-P3-JOB"
 JOB_CONFLICT = "SELFTEST-P3-JOB-CONFLICT"
+UNLINKED_RECORD = "SELFTEST-P3-UNLINKED"
 
 
 def connect():
@@ -66,6 +67,10 @@ def cleanup() -> None:
                     "DELETE FROM `customer_profile` WHERE `credit_code` IN (%s,%s)",
                     (CREDIT_A, CREDIT_B),
                 ),
+                (
+                    "DELETE FROM `call_record` WHERE `record_id` = %s",
+                    (UNLINKED_RECORD,),
+                ),
             ):
                 try:
                     cur.execute(sql, params)
@@ -98,6 +103,28 @@ def ensure_subjects_and_contacts(phone: str) -> None:
                     "ON DUPLICATE KEY UPDATE `phone`=VALUES(`phone`)",
                     (key, phone),
                 )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def ensure_unlinked_call() -> None:
+    """幂等造数：一条未关联通话，供 042 重跑保留人工状态用例使用。
+
+    新装测试库只有 LINKED 种子通话；本用例不依赖库内恰好存在未关联行。
+    """
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO `call_record` "
+                "(`record_id`,`subject_key`,`subject_link_status`,`subject_link_note`,"
+                " `subject_link_source`,`customer_phone`,`call_time`,`call_status`) "
+                "VALUES (%s,NULL,'UNLINKED','未匹配到主体','MIGRATION',"
+                "        '13900008880','2026-12-04 10:00:00','NO_ANSWER') "
+                "ON DUPLICATE KEY UPDATE `record_id`=VALUES(`record_id`)",
+                (UNLINKED_RECORD,),
+            )
         conn.commit()
     finally:
         conn.close()
@@ -178,6 +205,16 @@ class Phase3DbTest(unittest.TestCase):
                     "ORDER BY `id` LIMIT 1"
                 )
                 row = cur.fetchone()
+                if row is None:
+                    ensure_unlinked_call()
+                    conn.commit()  # 结束当前快照，读取另一连接新提交的造数行
+                    cur.execute(
+                        "SELECT `record_id`,`subject_link_status`,`subject_link_note`,"
+                        "       `subject_link_source` FROM `call_record` "
+                        "WHERE `subject_key` IS NULL OR `subject_key`='' "
+                        "ORDER BY `id` LIMIT 1"
+                    )
+                    row = cur.fetchone()
                 self.assertIsNotNone(row, "测试库没有未关联通话，请先造数")
                 record_id = str(row["record_id"])
                 original = (

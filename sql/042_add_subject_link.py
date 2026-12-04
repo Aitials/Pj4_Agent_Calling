@@ -116,24 +116,40 @@ def backfill(cur, reinitialized: bool = False) -> dict:
             log_done(cur, log_id, {"skipped": True, "marked_source": marked})
             return {"updated": 0, "skipped": True, "marked_source": marked}
 
-        cur.execute(
-            "UPDATE `call_record` t "
-            "LEFT JOIN `customer_profile` p ON p.`credit_code` = t.`credit_code` "
-            "SET t.`subject_link_status` = CASE "
-            "      WHEN t.`subject_key` IS NOT NULL AND t.`subject_key` <> '' THEN 'LINKED' "
-            "      WHEN t.`credit_code` IS NOT NULL AND t.`credit_code` <> '' "
-            "           AND p.`id` IS NULL THEN 'PENDING' "
-            "      ELSE 'UNLINKED' END, "
-            "    t.`subject_link_note` = CASE "
-            "      WHEN t.`subject_key` IS NOT NULL AND t.`subject_key` <> '' "
-            "           THEN COALESCE(t.`subject_link_note`, '已关联主体') "
-            "      WHEN t.`credit_code` IS NOT NULL AND t.`credit_code` <> '' "
-            "           AND p.`id` IS NULL "
-            "           THEN COALESCE(t.`subject_link_note`, '有信用代码但无企业档案，待补档') "
-            "      ELSE COALESCE(t.`subject_link_note`, '未匹配到主体') END, "
-            "    t.`subject_link_source` = 'MIGRATION' "
-            "WHERE t.`subject_link_source` = 'UNINITIALIZED'"
-        )
+        if "credit_code" in columns(cur, "call_record"):
+            cur.execute(
+                "UPDATE `call_record` t "
+                "LEFT JOIN `customer_profile` p ON p.`credit_code` = t.`credit_code` "
+                "SET t.`subject_link_status` = CASE "
+                "      WHEN t.`subject_key` IS NOT NULL AND t.`subject_key` <> '' THEN 'LINKED' "
+                "      WHEN t.`credit_code` IS NOT NULL AND t.`credit_code` <> '' "
+                "           AND p.`id` IS NULL THEN 'PENDING' "
+                "      ELSE 'UNLINKED' END, "
+                "    t.`subject_link_note` = CASE "
+                "      WHEN t.`subject_key` IS NOT NULL AND t.`subject_key` <> '' "
+                "           THEN COALESCE(t.`subject_link_note`, '已关联主体') "
+                "      WHEN t.`credit_code` IS NOT NULL AND t.`credit_code` <> '' "
+                "           AND p.`id` IS NULL "
+                "           THEN COALESCE(t.`subject_link_note`, '有信用代码但无企业档案，待补档') "
+                "      ELSE COALESCE(t.`subject_link_note`, '未匹配到主体') END, "
+                "    t.`subject_link_source` = 'MIGRATION' "
+                "WHERE t.`subject_link_source` = 'UNINITIALIZED'"
+            )
+        else:
+            # 新装库：006 建表已不含 credit_code 历史列，
+            # 不存在“有信用代码无档案”的 PENDING 来源，按 subject_key 直接分类。
+            cur.execute(
+                "UPDATE `call_record` t "
+                "SET t.`subject_link_status` = CASE "
+                "      WHEN t.`subject_key` IS NOT NULL AND t.`subject_key` <> '' THEN 'LINKED' "
+                "      ELSE 'UNLINKED' END, "
+                "    t.`subject_link_note` = CASE "
+                "      WHEN t.`subject_key` IS NOT NULL AND t.`subject_key` <> '' "
+                "           THEN COALESCE(t.`subject_link_note`, '已关联主体') "
+                "      ELSE COALESCE(t.`subject_link_note`, '未匹配到主体') END, "
+                "    t.`subject_link_source` = 'MIGRATION' "
+                "WHERE t.`subject_link_source` = 'UNINITIALIZED'"
+            )
         updated = cur.rowcount
         print(f"  ~ call_record 回填主体关联状态：{updated} 行（仅未初始化）")
         log_done(cur, log_id, {"updated": updated, "skipped": False})
