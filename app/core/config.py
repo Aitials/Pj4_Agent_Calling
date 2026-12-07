@@ -13,7 +13,7 @@ load_dotenv(PROJECT_ROOT / ".env")
 
 DEFAULT_BASE_URL = "https://open.bigmodel.cn/api/paas/v4"
 DEFAULT_MODEL = "glm-4.5-air"
-DEFAULT_PROFILE_TYPE = "NONE"
+DEFAULT_PROFILE_TYPE = "BASIC"
 
 
 def get_env(name: str, default: str = "") -> str:

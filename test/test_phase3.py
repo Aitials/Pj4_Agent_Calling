@@ -20,20 +20,27 @@ class AdapterContractTest(unittest.TestCase):
         self.assertEqual(adapter.subject_type, "NONE")
         self.assertIs(get_adapter("NONE"), adapter)
 
+    def test_basic_adapter_registered(self) -> None:
+        with mock.patch.dict(os.environ, {"PROFILE_TYPE": "BASIC"}):
+            adapter = get_adapter()
+        self.assertIsInstance(adapter, SubjectAdapter)
+        self.assertEqual(adapter.subject_type, "BASIC")
+        self.assertIs(get_adapter("BASIC"), adapter)
+
     def test_unknown_subject_type_rejected(self) -> None:
         with self.assertRaises(ValueError):
             get_adapter("VEHICLE")
 
     def test_unknown_profile_type_rejected_at_startup(self) -> None:
-        with mock.patch.dict(os.environ, {"PROFILE_TYPE": "BASIC"}):
+        with mock.patch.dict(os.environ, {"PROFILE_TYPE": "VEHICLE"}):
             with self.assertRaises(ValueError):
                 validate_profile_type()
             with self.assertRaises(ValueError):
                 get_adapter()
 
-    def test_empty_profile_type_defaults_to_none(self) -> None:
+    def test_empty_profile_type_defaults_to_basic(self) -> None:
         with mock.patch.dict(os.environ, {"PROFILE_TYPE": ""}):
-            self.assertEqual(validate_profile_type(), "NONE")
+            self.assertEqual(validate_profile_type(), "BASIC")
 
     def test_none_adapter_is_safe_noop(self) -> None:
         adapter = get_adapter("NONE")
@@ -45,7 +52,7 @@ class AdapterContractTest(unittest.TestCase):
         self.assertFalse(adapter.is_subject_blocked("any"))
 
     def test_interface_methods_exist(self) -> None:
-        adapter = get_adapter("NONE")
+        adapter = get_adapter("BASIC")
         for name in (
             "get_subject",
             "get_subject_name",

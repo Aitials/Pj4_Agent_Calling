@@ -94,7 +94,7 @@ def main() -> int:
     database = get_env("MYSQL_DATABASE").strip() or "agent_calling"
     ddl_files = sorted(SQL_DIR.glob("0*.sql"))
     if not ddl_files:
-        print(f"[错误] {SQL_DIR} 下未找到建表脚本（002~010）")
+        print(f"[错误] {SQL_DIR} 下未找到建表脚本（0*.sql）")
         return 1
 
     try:
