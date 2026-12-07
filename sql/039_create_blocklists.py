@@ -36,6 +36,7 @@ from _subject_key_fix_lib import (  # noqa: E402
     log_done,
     log_failed,
     log_start,
+    table_exists,
 )
 
 VERSION = "039"
@@ -97,31 +98,36 @@ def main() -> int:
             checkpoint()
 
             log_id = log_start(cur, VERSION, "subject_blocklist.migrate")
-            cur.execute(
-                "SELECT `subject_key` FROM `customer_profile` "
-                "WHERE `is_blacklist` = 1 AND `subject_key` IS NOT NULL"
-            )
-            profiles = cur.fetchall()
+            profiles: list[dict] = []
             subject_inserted = 0
-            for row in profiles:
+            if table_exists(cur, "customer_profile"):
                 cur.execute(
-                    "SELECT `id` FROM `subject_blocklist` "
-                    "WHERE `subject_key`=%s AND `is_active`=1 LIMIT 1",
-                    (row["subject_key"],),
+                    "SELECT `subject_key` FROM `customer_profile` "
+                    "WHERE `is_blacklist` = 1 AND `subject_key` IS NOT NULL"
                 )
-                if cur.fetchone():
-                    continue
-                # note 是企业普通备注，不等于拉黑原因；没有真实原因时统一写迁移标记，
-                # 原备注继续保留在 customer_profile.note，不复制、不覆盖。
-                reason = "历史黑名单迁移"
-                cur.execute(
-                    "INSERT INTO `subject_blocklist` (`subject_key`,`reason`,`is_active`,`source`) "
-                    "VALUES (%s,%s,1,'MIGRATION')",
-                    (row["subject_key"], reason),
-                )
-                subject_inserted += 1
+                profiles = cur.fetchall()
+                for row in profiles:
+                    cur.execute(
+                        "SELECT `id` FROM `subject_blocklist` "
+                        "WHERE `subject_key`=%s AND `is_active`=1 LIMIT 1",
+                        (row["subject_key"],),
+                    )
+                    if cur.fetchone():
+                        continue
+                    # note 是企业普通备注，不等于拉黑原因；没有真实原因时统一写迁移标记，
+                    # 原备注继续保留在 customer_profile.note，不复制、不覆盖。
+                    reason = "历史黑名单迁移"
+                    cur.execute(
+                        "INSERT INTO `subject_blocklist` (`subject_key`,`reason`,`is_active`,`source`) "
+                        "VALUES (%s,%s,1,'MIGRATION')",
+                        (row["subject_key"], reason),
+                    )
+                    subject_inserted += 1
+                log_done(cur, log_id, {"source": len(profiles), "inserted": subject_inserted})
+            else:
+                print("  = customer_profile 不存在（纯公共 Core），跳过主体级黑名单迁移")
+                log_done(cur, log_id, {"skipped": True})
             conn.commit()
-            log_done(cur, log_id, {"source": len(profiles), "inserted": subject_inserted})
             checkpoint()
 
             log_id = log_start(cur, VERSION, "phone_blocklist.migrate")

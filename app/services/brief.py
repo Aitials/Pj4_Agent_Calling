@@ -1,4 +1,4 @@
-"""客户分析简报：把分析结果、通话记录、企业档案拼成固定格式 Markdown。
+"""客户分析简报：把分析结果、通话记录、主体档案拼成固定格式 Markdown。
 
 纯字符串拼接，不调用模型；生成后本地留档，供上传与排查。
 """
@@ -42,12 +42,9 @@ def build_markdown(record: dict, analysis: dict, profile: dict | None) -> str:
         f"- 分析版本：v{version}",
         f"- 通话记录：{record.get('record_id') or '-'}",
         "",
-        "## 一、客户与企业",
-        f"- 企业名称：{company}",
-        f"- 统一社会信用代码：{_text((profile or {}).get('credit_code'))}",
-        f"- 法定代表人：{_text((profile or {}).get('legal_person'), '未公示')}",
-        f"- 行业：{_text((profile or {}).get('industry'))}",
-        f"- 所在地区：{_text((profile or {}).get('region'))}",
+        "## 一、客户与主体",
+        f"- 主体名称：{company}",
+        f"- 主体类型：{_text((profile or {}).get('subject_type'))}",
         f"- 联系电话：{_text(record.get('customer_phone'))}",
         f"- 历史外呼：{int((profile or {}).get('call_times') or 0)} 次",
         "",
@@ -141,7 +138,7 @@ def company_of(record: dict, profile: dict | None) -> str:
 
 def _company(record: dict, profile: dict | None) -> str:
     return (
-        _text((profile or {}).get("company_name"), "")
+        _text((profile or {}).get("subject_name"), "")
         or str(record.get("subject_name") or "").strip()
         or str(record.get("customer_name") or "").strip()
         or str(record.get("customer_phone") or "").strip()

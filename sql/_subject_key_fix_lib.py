@@ -20,6 +20,15 @@ def columns(cur, table: str) -> set[str]:
     return {row["COLUMN_NAME"] for row in cur.fetchall()}
 
 
+def table_exists(cur, table: str) -> bool:
+    cur.execute(
+        "SELECT COUNT(*) AS c FROM information_schema.TABLES "
+        "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=%s",
+        (table,),
+    )
+    return int(cur.fetchone()["c"] or 0) > 0
+
+
 def index_columns(cur, table: str) -> dict[str, tuple[str, ...]]:
     cur.execute(
         "SELECT INDEX_NAME, COLUMN_NAME FROM information_schema.STATISTICS "
@@ -106,9 +115,17 @@ def log_failed(cur, log_id: int, error: str) -> None:
 
 
 def ensure_profile_subject_key(cur, version: str) -> int:
-    """企业档案增加内部 subject_key（UUID v4），只填空值。"""
+    """企业档案增加内部 subject_key（UUID v4），只填空值。
+
+    纯公共 Core 没有 customer_profile，直接跳过并记录审计。
+    """
     log_id = log_start(cur, version, "customer_profile.subject_key")
     try:
+        if not table_exists(cur, "customer_profile"):
+            print("  = customer_profile 不存在（纯公共 Core），跳过企业档案 subject_key")
+            log_done(cur, log_id, {"skipped": True})
+            return 0
+
         if "subject_key" not in columns(cur, "customer_profile"):
             cur.execute(
                 "ALTER TABLE `customer_profile` ADD COLUMN `subject_key` VARCHAR(36) DEFAULT NULL "
@@ -245,14 +262,17 @@ def rework_public_table(
             has_subject = True
 
         if has_credit:
-            cur.execute(
-                f"UPDATE `{table}` t JOIN `customer_profile` p ON p.`credit_code` = t.`credit_code` "
-                "SET t.`subject_key` = p.`subject_key` "
-                "WHERE t.`credit_code` IS NOT NULL "
-                "  AND (t.`subject_key` IS NULL OR t.`subject_key` = '' "
-                "       OR CHAR_LENGTH(t.`subject_key`) <> 36)"
-            )
-            print(f"  ~ {table} 回填 subject_key：{cur.rowcount} 行")
+            if table_exists(cur, "customer_profile"):
+                cur.execute(
+                    f"UPDATE `{table}` t JOIN `customer_profile` p ON p.`credit_code` = t.`credit_code` "
+                    "SET t.`subject_key` = p.`subject_key` "
+                    "WHERE t.`credit_code` IS NOT NULL "
+                    "  AND (t.`subject_key` IS NULL OR t.`subject_key` = '' "
+                    "       OR CHAR_LENGTH(t.`subject_key`) <> 36)"
+                )
+                print(f"  ~ {table} 回填 subject_key：{cur.rowcount} 行")
+            else:
+                print(f"  = customer_profile 不存在（纯公共 Core），跳过 {table} 回填")
         else:
             print(f"  = {table} 无 legacy credit_code，跳过回填")
 
@@ -311,7 +331,7 @@ def _sample_rows(cur, table: str, where_sql: str, limit: int = 3) -> list[dict]:
     if "credit_code" in cols:
         selects.append("t.`credit_code`")
     selects.append("t.`subject_key`")
-    if "credit_code" in cols:
+    if "credit_code" in cols and table_exists(cur, "customer_profile"):
         selects.append("p.`subject_key` AS `profile_subject_key`")
         sql = (
             f"SELECT {', '.join(selects)} FROM `{table}` t "
@@ -339,7 +359,8 @@ def audit(cur, tables: tuple[str, ...]) -> dict:
     result: dict = {"tables": {}}
     for table in tables:
         cols = columns(cur, table)
-        has_credit = "credit_code" in cols
+        # 没有企业档案表时无法按外部标识核对，降级为只做结构检查。
+        has_credit = "credit_code" in cols and table_exists(cur, "customer_profile")
         rows = _scalar(cur, f"SELECT COUNT(*) FROM `{table}`")
         subject_non_null = _scalar(
             cur,

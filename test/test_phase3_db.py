@@ -20,8 +20,6 @@ SUBJECT_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 SUBJECT_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 SHARED_PHONE = "13900008881"
 MARK_PHONE = "13900008886"
-CREDIT_A = "SELFTEST-P3-A"
-CREDIT_B = "SELFTEST-P3-B"
 JOB_MAIN = "SELFTEST-P3-JOB"
 JOB_CONFLICT = "SELFTEST-P3-JOB-CONFLICT"
 UNLINKED_RECORD = "SELFTEST-P3-UNLINKED"
@@ -64,10 +62,6 @@ def cleanup() -> None:
                     (SUBJECT_A, SUBJECT_B),
                 ),
                 (
-                    "DELETE FROM `customer_profile` WHERE `credit_code` IN (%s,%s)",
-                    (CREDIT_A, CREDIT_B),
-                ),
-                (
                     "DELETE FROM `call_record` WHERE `record_id` = %s",
                     (UNLINKED_RECORD,),
                 ),
@@ -82,20 +76,11 @@ def cleanup() -> None:
 
 
 def ensure_subjects_and_contacts(phone: str) -> None:
+    """Core 无行业档案表，只造公共联系人，验证号码一对多。"""
     conn = connect()
     try:
         with conn.cursor() as cur:
-            for key, credit, name in (
-                (SUBJECT_A, CREDIT_A, "阶段三测试企业A"),
-                (SUBJECT_B, CREDIT_B, "阶段三测试企业B"),
-            ):
-                cur.execute(
-                    "INSERT INTO `customer_profile` "
-                    "(`subject_key`,`credit_code`,`company_name`,`source_channel`) "
-                    "VALUES (%s,%s,%s,'MANUAL') "
-                    "ON DUPLICATE KEY UPDATE `company_name`=VALUES(`company_name`)",
-                    (key, credit, name),
-                )
+            for key in (SUBJECT_A, SUBJECT_B):
                 cur.execute(
                     "INSERT INTO `customer_contact` "
                     "(`subject_key`,`phone`,`phone_type`,`source_channel`) "

@@ -120,11 +120,11 @@ services:
         max-file: "5"
 
   # ---------------------------------------------------------------- 一次性初始化
-  # 建库 + 建表；--no-seed 跳过 3 家测试企业，生产库保持干净
+  # 建库 + 建公共表；行业档案表由各分支私有初始化脚本负责
   # 注意：MySQL 表名/库名在 SQL 里写死为 agent_calling，MYSQL_DATABASE 请勿改成其他值
   init-db:
     <<: *app-base
-    command: ["python", "sql/000_init_db.py", "--no-seed"]
+    command: ["python", "sql/000_init_db.py"]
     restart: "no"
     depends_on:
       mysql:

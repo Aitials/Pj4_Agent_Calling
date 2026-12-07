@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from app.core.config import current_profile_type
 from app.profiles.base import SubjectAdapter
-from app.profiles.enterprise.adapter import EnterpriseAdapter
+from app.profiles.none_adapter import NoProfileAdapter
 
-_ENTERPRISE = EnterpriseAdapter()
+_NO_PROFILE = NoProfileAdapter()
 
 _ADAPTERS: dict[str, SubjectAdapter] = {
-    "ENTERPRISE": _ENTERPRISE,
+    "NONE": _NO_PROFILE,
 }
 
 
@@ -20,9 +20,10 @@ def registered_types() -> tuple[str, ...]:
 def get_adapter(subject_type: str | None = None) -> SubjectAdapter:
     """返回行业适配器。
 
-    未显式指定时读取 PROFILE_TYPE；未知类型直接报错，不隐式回退企业版。
+    未显式指定时读取 PROFILE_TYPE；为空时使用 NONE（纯公共 Core）。
+    其他未知类型直接报错，不隐式回退。
     """
-    key = (subject_type or current_profile_type()).strip().upper()
+    key = (subject_type or current_profile_type()).strip().upper() or "NONE"
     adapter = _ADAPTERS.get(key)
     if adapter is None:
         raise ValueError(
@@ -33,8 +34,11 @@ def get_adapter(subject_type: str | None = None) -> SubjectAdapter:
 
 
 def validate_profile_type() -> str:
-    """启动时校验 PROFILE_TYPE，返回当前类型；未知类型直接抛错。"""
-    key = current_profile_type()
+    """启动时校验 PROFILE_TYPE，返回当前类型；未知类型直接抛错。
+
+    未配置时返回 NONE，表示纯公共 Core，不加载任何行业适配器。
+    """
+    key = current_profile_type() or "NONE"
     get_adapter(key)
     return key
 

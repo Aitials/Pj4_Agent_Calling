@@ -13,12 +13,12 @@ from app.services import subject_link, subject_propagation
 
 
 class AdapterContractTest(unittest.TestCase):
-    def test_enterprise_adapter_registered(self) -> None:
-        with mock.patch.dict(os.environ, {"PROFILE_TYPE": "ENTERPRISE"}):
+    def test_core_none_adapter_registered(self) -> None:
+        with mock.patch.dict(os.environ, {"PROFILE_TYPE": "NONE"}):
             adapter = get_adapter()
         self.assertIsInstance(adapter, SubjectAdapter)
-        self.assertEqual(adapter.subject_type, "ENTERPRISE")
-        self.assertIs(get_adapter("ENTERPRISE"), adapter)
+        self.assertEqual(adapter.subject_type, "NONE")
+        self.assertIs(get_adapter("NONE"), adapter)
 
     def test_unknown_subject_type_rejected(self) -> None:
         with self.assertRaises(ValueError):
@@ -31,12 +31,21 @@ class AdapterContractTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 get_adapter()
 
-    def test_profile_type_enterprise_valid(self) -> None:
-        with mock.patch.dict(os.environ, {"PROFILE_TYPE": "enterprise"}):
-            self.assertEqual(validate_profile_type(), "ENTERPRISE")
+    def test_empty_profile_type_defaults_to_none(self) -> None:
+        with mock.patch.dict(os.environ, {"PROFILE_TYPE": ""}):
+            self.assertEqual(validate_profile_type(), "NONE")
+
+    def test_none_adapter_is_safe_noop(self) -> None:
+        adapter = get_adapter("NONE")
+        self.assertIsNone(adapter.get_subject("any"))
+        self.assertIsNone(adapter.get_subject_name("any"))
+        self.assertEqual(adapter.search_subjects("any"), [])
+        self.assertEqual(adapter.analyze_context("any"), {})
+        self.assertIsNone(adapter.refresh_aggregates("any"))
+        self.assertFalse(adapter.is_subject_blocked("any"))
 
     def test_interface_methods_exist(self) -> None:
-        adapter = get_adapter("ENTERPRISE")
+        adapter = get_adapter("NONE")
         for name in (
             "get_subject",
             "get_subject_name",
@@ -49,13 +58,12 @@ class AdapterContractTest(unittest.TestCase):
             "is_subject_blocked",
         ):
             self.assertTrue(hasattr(adapter, name), f"适配器缺少 {name}")
-        self.assertFalse(adapter.is_subject_blocked("any"), "企业版不应有额外行业限制")
 
     def test_subject_draft_keeps_industry_fields(self) -> None:
         draft = SubjectDraft(
-            subject_type="ENTERPRISE",
-            subject_name="测试企业",
-            external_id="91330100TEST",
+            subject_type="BASIC",
+            subject_name="测试主体",
+            external_id="EXT-TEST",
             fields={"industry": "软件", "region": "杭州"},
         )
         self.assertEqual(draft.fields["industry"], "软件")

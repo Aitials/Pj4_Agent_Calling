@@ -30,7 +30,6 @@ REQUIRED_TABLES = (
     "agent_analysis",
     "call_record",
     "customer_contact",
-    "customer_profile",
     "dingtalk_user",
     "dispatch_assignee_cursor",
     "dispatch_notice",
@@ -42,8 +41,11 @@ REQUIRED_TABLES = (
     "outbound_job",
     "phone_blocklist",
     "sales_assignee",
+    "schema_migration_log",
     "subject_blocklist",
     "sync_log",
+    "wecom_notify_outbox",
+    "wecom_user",
 )
 
 

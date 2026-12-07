@@ -96,7 +96,7 @@ def main() -> int:
     parser.add_argument("--job-only", action="store_true", help="只同步 --job 指定的任务，不自动发现")
     parser.add_argument("--sleep", type=float, default=2.5, help="详情请求间隔（秒）")
     parser.add_argument("--limit", type=int, default=0, help="每个任务最多处理条数，0 为不限")
-    parser.add_argument("--no-profile", action="store_true", help="不更新 customer_profile 聚合")
+    parser.add_argument("--no-profile", action="store_true", help="不更新行业档案统计")
     parser.add_argument("--once", action="store_true", help="只跑一轮后退出")
     args = parser.parse_args()
 

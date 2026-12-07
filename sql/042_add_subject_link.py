@@ -33,6 +33,7 @@ from _subject_key_fix_lib import (  # noqa: E402
     log_done,
     log_failed,
     log_start,
+    table_exists,
 )
 
 VERSION = "042"
@@ -116,7 +117,9 @@ def backfill(cur, reinitialized: bool = False) -> dict:
             log_done(cur, log_id, {"skipped": True, "marked_source": marked})
             return {"updated": 0, "skipped": True, "marked_source": marked}
 
-        if "credit_code" in columns(cur, "call_record"):
+        if "credit_code" in columns(cur, "call_record") and table_exists(
+            cur, "customer_profile"
+        ):
             cur.execute(
                 "UPDATE `call_record` t "
                 "LEFT JOIN `customer_profile` p ON p.`credit_code` = t.`credit_code` "

@@ -36,7 +36,7 @@ def main() -> int:
     parser.add_argument("--sleep", type=float, default=2.5, help="详情请求间隔（秒）")
     parser.add_argument("--limit", type=int, default=0, help="每个任务最多处理条数，0 为不限")
     parser.add_argument("--dry-run", action="store_true", help="只拉取和解析，不写库")
-    parser.add_argument("--no-profile", action="store_true", help="不更新 customer_profile 通话聚合")
+    parser.add_argument("--no-profile", action="store_true", help="不更新行业档案通话统计")
     args = parser.parse_args()
 
     if not args.job and not args.all:

@@ -61,8 +61,8 @@ def persist_record(
         should_notify, _rule = intent.evaluate(record)
         should_notify = bool(should_notify and subject_key)
 
-    # 企业名称在事务外读取：它只读、且不属于本次入库要修改的行
-    company_name = profile_service.get_subject_name(subject_key) if should_notify else None
+    # 主体名称在事务外读取：它只读、且不属于本次入库要修改的行
+    subject_name = profile_service.get_subject_name(subject_key) if should_notify else None
 
     conn = connect()
     payload = dict(record)
@@ -100,7 +100,7 @@ def persist_record(
         if assignee:
             notice = {
                 "subject_key": subject_key,
-                "subject_name": company_name,
+                "subject_name": subject_name,
                 "trigger_record_id": record_id,
                 "trigger_phone": record.get("customer_phone"),
                 "assignee_open_id": assignee["user_id"],

@@ -15,7 +15,6 @@ import pymysql
 from test._common import DATA_DIR, REQUIRED_TABLES, opt_in, read_env
 
 TEST_RECORD_ID = "SELFTEST-20261127-001"
-TEST_CREDIT_CODE = "SELFTEST-CREDIT-0001"
 TEST_SUBJECT_KEY = "44444444-4444-4444-8444-444444444444"
 TEST_PHONE = "13900009999"
 
@@ -53,36 +52,19 @@ def load_seed_statements() -> list[str]:
     return statements
 
 
-def ensure_company(cur: pymysql.cursors.Cursor) -> str:
-    """确保测试企业存在，返回本地 subject_key（UUID）。"""
-    cur.execute(
-        "SELECT subject_key FROM customer_profile WHERE credit_code=%s",
-        (TEST_CREDIT_CODE,),
-    )
-    row = cur.fetchone()
-    subject_key = str(row[0]) if row and row[0] else TEST_SUBJECT_KEY
-    if row and row[0]:
-        cur.execute(
-            "UPDATE customer_profile SET company_name=%s WHERE credit_code=%s",
-            ("自动化测试企业", TEST_CREDIT_CODE),
-        )
-    else:
-        cur.execute(
-            """INSERT INTO customer_profile
-               (subject_key, credit_code, company_name, source_channel, note)
-               VALUES (%s, %s, %s, %s, %s)
-               ON DUPLICATE KEY UPDATE company_name=VALUES(company_name),
-                 subject_key=COALESCE(subject_key, VALUES(subject_key))""",
-            (subject_key, TEST_CREDIT_CODE, "自动化测试企业", "MANUAL", "test.run_all 生成"),
-        )
+def ensure_subject(cur: pymysql.cursors.Cursor) -> str:
+    """确保测试主体联系人存在，返回本地 subject_key（UUID）。
+
+    Core 不含行业档案表，测试主体只落在公共联系人表。
+    """
     cur.execute(
         """INSERT INTO customer_contact
            (subject_key, phone, phone_type, phone_source, contact_name, is_primary, source_channel)
            VALUES (%s, %s, %s, %s, %s, %s, %s)
            ON DUPLICATE KEY UPDATE subject_key=VALUES(subject_key), contact_name=VALUES(contact_name)""",
-        (subject_key, TEST_PHONE, "MOBILE", "MANUAL", "测试联系人", 1, "MANUAL"),
+        (TEST_SUBJECT_KEY, TEST_PHONE, "MOBILE", "MANUAL", "测试联系人", 1, "MANUAL"),
     )
-    return subject_key
+    return TEST_SUBJECT_KEY
 
 
 def seed_call_and_brief() -> tuple[int, int]:
@@ -91,7 +73,7 @@ def seed_call_and_brief() -> tuple[int, int]:
     conn = connect()
     try:
         with conn.cursor() as cur:
-            subject_key = ensure_company(cur)
+            subject_key = ensure_subject(cur)
             values = (
                 TEST_RECORD_ID,
                 subject_key,
@@ -171,7 +153,6 @@ class CleanupTest(unittest.TestCase):
                 cur.execute("DELETE FROM lead_brief WHERE record_id=%s", (TEST_RECORD_ID,))
                 cur.execute("DELETE FROM call_record WHERE record_id=%s", (TEST_RECORD_ID,))
                 cur.execute("DELETE FROM customer_contact WHERE phone=%s", (TEST_PHONE,))
-                cur.execute("DELETE FROM customer_profile WHERE credit_code=%s", (TEST_CREDIT_CODE,))
             conn.commit()
         except Exception:
             conn.rollback()

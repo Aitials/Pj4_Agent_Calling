@@ -31,6 +31,7 @@ from _subject_key_fix_lib import (  # noqa: E402
     log_done,
     log_failed,
     log_start,
+    table_exists,
 )
 
 VERSION = "037"
@@ -186,6 +187,9 @@ def main() -> int:
             }
             legacy_indexes = {"uk_credit_code", "idx_credit_code", "idx_credit_time", "idx_credit"}
             for table, wanted in expected_indexes.items():
+                if not table_exists(cur, table):
+                    print(f"  = {table} 不存在（纯公共 Core），跳过索引对账")
+                    continue
                 actual = index_columns(cur, table)
                 has_credit = "credit_code" in columns(cur, table)
                 for name, cols in wanted.items():
