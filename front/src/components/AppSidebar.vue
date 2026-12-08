@@ -1,0 +1,143 @@
+<script setup>
+import { ref } from 'vue'
+import {
+  IconBarChart,
+  IconBulb,
+  IconDown,
+  IconFile,
+  IconHistory,
+  IconHome,
+  IconPhone,
+  IconRobot,
+  IconSettings,
+  IconUserGroup
+} from '@arco-design/web-vue/es/icon'
+import logoUrl from '../assets/logo.png'
+
+const active = ref('home')
+
+const items = [
+  { key: 'home', label: '首页', icon: IconHome },
+  { key: 'call-task', label: '呼叫任务', icon: IconPhone },
+  { key: 'seat', label: '坐席管理', icon: IconUserGroup },
+  { key: 'history', label: '联系历史', icon: IconHistory },
+  { key: 'call-stats', label: '通话统计', icon: IconBarChart },
+  { key: 'opportunity', label: '商机分析', icon: IconBulb },
+  { key: 'billing', label: '计费汇总', icon: IconFile },
+  { key: 'robot', label: 'AI机器人', icon: IconRobot },
+  { key: 'settings', label: '设置', icon: IconSettings }
+]
+</script>
+
+<template>
+  <aside class="sidebar">
+    <div class="brand">
+      <img class="brand-logo" :src="logoUrl" alt="派易科技" />
+      <span class="brand-name">派易科技</span>
+    </div>
+
+    <div class="menu-group">
+      <div class="group-title">
+        <span>AI外呼</span>
+        <IconDown class="group-arrow" />
+      </div>
+      <nav class="menu">
+        <a
+          v-for="item in items"
+          :key="item.key"
+          class="menu-item"
+          :class="{ active: active === item.key }"
+          @click="active = item.key"
+        >
+          <component :is="item.icon" class="menu-icon" />
+          <span>{{ item.label }}</span>
+        </a>
+      </nav>
+    </div>
+  </aside>
+</template>
+
+<style scoped>
+.sidebar {
+  width: var(--sidebar-width);
+  flex: none;
+  background: #fff;
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 64px;
+  padding: 0 20px;
+  flex: none;
+}
+
+.brand-logo {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+
+.brand-name {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-1);
+  letter-spacing: 0.5px;
+}
+
+.menu-group {
+  padding: 4px 12px 16px;
+}
+
+.group-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 8px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.group-arrow {
+  font-size: 12px;
+  transform: rotate(180deg);
+}
+
+.menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 4px;
+  color: var(--text-2);
+  font-size: 14px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.menu-item:hover {
+  background: #f7f8fa;
+}
+
+.menu-item.active {
+  background: var(--primary-light);
+  color: var(--primary);
+  font-weight: 500;
+}
+
+.menu-icon {
+  font-size: 16px;
+}
+</style>

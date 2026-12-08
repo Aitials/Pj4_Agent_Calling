@@ -10,111 +10,19 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date
 
 from langchain_core.tools import tool
 
 from app.clients import tanyibot
 from app.core import cache
+from app.services import dashboard_service as svc
 
-SYSTEM_TYPE = "CALL_OUT"
-DATE_FMT = "%Y-%m-%d"
+SYSTEM_TYPE = svc.SYSTEM_TYPE
+DATE_FMT = svc.DATE_FMT
 
-
-def _to_int(value) -> int:
-    try:
-        return int(value or 0)
-    except (TypeError, ValueError):
-        return 0
-
-
-def _to_float(value) -> float:
-    try:
-        return float(value or 0)
-    except (TypeError, ValueError):
-        return 0.0
-
-
-def _parse_date(raw: str, default: date) -> date:
-    raw = (raw or "").strip()
-    if not raw:
-        return default
-    return datetime.strptime(raw, DATE_FMT).date()
-
-
-def _load(key: str, loader):
-    """每个接口独立缓存，命中即为旧数据，未命中会调用 loader 并回写。"""
-    data, _hit = cache.get_or_load(key, loader)
-    return data
-
-
-def _fetch_stats(start: date, end: date) -> dict:
-    return _load(
-        f"aicc:dash:stats:{start}:{end}",
-        lambda: tanyibot.get(
-            "/apiEngine/callStatsIndex/indexStatsInfo",
-            params={
-                "statsDim": "STATS_CALL_JOB",
-                "statsIds": "",
-                "startDate": start.strftime(DATE_FMT),
-                "endDate": end.strftime(DATE_FMT),
-                "userId": "",
-                "intentLevelTagId": 0,
-                "systemType": SYSTEM_TYPE,
-            },
-        )
-        or {},
-    )
-
-
-def _fetch_intent(start: date, end: date) -> dict:
-    return _load(
-        f"aicc:dash:intent:{start}:{end}",
-        lambda: tanyibot.get(
-            "/apiEngine/callStatsIndex/intentLevelPieChart",
-            params={
-                "intentLevelTagId": 0,
-                "startDate": start.strftime(DATE_FMT),
-                "endDate": end.strftime(DATE_FMT),
-                "systemType": SYSTEM_TYPE,
-            },
-        )
-        or {},
-    )
-
-
-def _fetch_trend(start: date, end: date) -> list[dict]:
-    return _load(
-        f"aicc:dash:trend:{start}:{end}",
-        lambda: tanyibot.get(
-            "/apiEngine/callStatsIndex/callStatusLineChart",
-            params={
-                "startDate": start.strftime(DATE_FMT),
-                "endDate": end.strftime(DATE_FMT),
-                "systemType": SYSTEM_TYPE,
-            },
-        )
-        or [],
-    )
-
-
-def _fetch_robots() -> dict:
-    return _load(
-        "aicc:dash:robots",
-        lambda: tanyibot.get("/apiEngine/robotCount/robotInfo", params={"systemType": SYSTEM_TYPE}) or {},
-    )
-
-
-def _fetch_running_jobs() -> list[dict]:
-    page = _load(
-        "aicc:dash:jobs",
-        lambda: tanyibot.get(
-            "/apiEngine/callStatsIndex/indexJobInfo",
-            params={"pageNum": 1, "pageSize": 20, "jobStatus": "", "systemType": SYSTEM_TYPE},
-        )
-        or {},
-    )
-    return page.get("content") or []
+_to_int = svc.to_int
+_to_float = svc.to_float
 
 
 def _render_stats(stats: dict, start: date, end: date) -> list[str]:
@@ -210,8 +118,8 @@ def query_aicc_dashboard(start_date: str = "", end_date: str = "") -> str:
     """
     today = date.today()
     try:
-        start = _parse_date(start_date, today)
-        end = _parse_date(end_date, today)
+        start = svc.parse_date(start_date, today)
+        end = svc.parse_date(end_date, today)
     except ValueError:
         return "日期格式不正确，请使用 YYYY-MM-DD，例如 2026-11-01。"
 
@@ -219,14 +127,14 @@ def query_aicc_dashboard(start_date: str = "", end_date: str = "") -> str:
         start, end = end, start
 
     # 趋势固定看最近 8 天，避免单日口径下趋势图只有一个点
-    trend_start = min(start, end - timedelta(days=7))
+    trend_start = svc.trend_window(start, end)
 
     try:
-        stats = _fetch_stats(start, end)
-        intent = _fetch_intent(start, end)
-        trend = _fetch_trend(trend_start, end)
-        robots = _fetch_robots()
-        jobs = _fetch_running_jobs()
+        stats = svc.load_stats(start, end)
+        intent = svc.load_intent(start, end)
+        trend = svc.load_trend(trend_start, end)
+        robots = svc.load_robots()
+        jobs = (svc.load_jobs() or {}).get("content") or []
     except tanyibot.AiccError as exc:
         if exc.code == 400:
             return f"看板查询失败：{exc.message}（如持续出现，请检查 .env 中的账号密码或 Cookie）"
