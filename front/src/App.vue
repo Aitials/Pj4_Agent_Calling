@@ -1,17 +1,31 @@
 <script setup>
+import { computed, ref } from 'vue'
 import { IconCustomerService } from '@arco-design/web-vue/es/icon'
 import AppHeader from './components/AppHeader.vue'
 import AppSidebar from './components/AppSidebar.vue'
 import DashboardHome from './views/DashboardHome.vue'
+import BillingHome from './views/BillingHome.vue'
+import TokenBalance from './views/TokenBalance.vue'
+import CallTasks from './views/CallTasks.vue'
+
+const activeMenu = ref('home')
+const views = {
+  home: DashboardHome,
+  billing: BillingHome,
+  'token-balance': TokenBalance,
+  'call-task': CallTasks
+}
+const currentView = computed(() => views[activeMenu.value] || null)
 </script>
 
 <template>
   <div class="app">
     <AppHeader />
     <div class="app-body">
-      <AppSidebar />
+      <AppSidebar v-model="activeMenu" />
       <main class="app-main">
-        <DashboardHome />
+        <component :is="currentView" v-if="currentView" />
+        <div v-else class="card placeholder">该模块尚未接入</div>
       </main>
     </div>
     <button class="help-fab" title="在线帮助">
@@ -39,6 +53,12 @@ import DashboardHome from './views/DashboardHome.vue'
   min-width: 0;
   overflow-y: auto;
   padding: 16px;
+}
+
+.placeholder {
+  color: var(--text-3);
+  text-align: center;
+  padding: 60px 0;
 }
 
 .help-fab {

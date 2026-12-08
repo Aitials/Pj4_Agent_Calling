@@ -1,5 +1,4 @@
 <script setup>
-import { ref } from 'vue'
 import {
   IconBarChart,
   IconBulb,
@@ -9,23 +8,28 @@ import {
   IconHome,
   IconPhone,
   IconRobot,
+  IconSafe,
   IconSettings,
   IconUserGroup
 } from '@arco-design/web-vue/es/icon'
 import logoUrl from '../assets/logo.png'
 
-const active = ref('home')
+defineProps({
+  modelValue: { type: String, default: 'home' }
+})
+const emit = defineEmits(['update:modelValue'])
 
 const items = [
   { key: 'home', label: '首页', icon: IconHome },
   { key: 'call-task', label: '呼叫任务', icon: IconPhone },
-  { key: 'seat', label: '坐席管理', icon: IconUserGroup },
-  { key: 'history', label: '联系历史', icon: IconHistory },
-  { key: 'call-stats', label: '通话统计', icon: IconBarChart },
-  { key: 'opportunity', label: '商机分析', icon: IconBulb },
+  { key: 'seat', label: '建设中~', icon: IconUserGroup },
+  { key: 'history', label: '建设中~', icon: IconHistory },
+  { key: 'call-stats', label: '建设中~', icon: IconBarChart },
+  { key: 'opportunity', label: '建设中~', icon: IconBulb },
   { key: 'billing', label: '计费汇总', icon: IconFile },
-  { key: 'robot', label: 'AI机器人', icon: IconRobot },
-  { key: 'settings', label: '设置', icon: IconSettings }
+  { key: 'robot', label: '建设中~', icon: IconRobot },
+  { key: 'token-balance', label: 'Token余额', icon: IconSafe },
+  { key: 'settings', label: '建设中~', icon: IconSettings }
 ]
 </script>
 
@@ -46,8 +50,8 @@ const items = [
           v-for="item in items"
           :key="item.key"
           class="menu-item"
-          :class="{ active: active === item.key }"
-          @click="active = item.key"
+          :class="{ active: modelValue === item.key }"
+          @click="emit('update:modelValue', item.key)"
         >
           <component :is="item.icon" class="menu-icon" />
           <span>{{ item.label }}</span>
