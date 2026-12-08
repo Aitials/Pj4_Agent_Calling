@@ -63,3 +63,23 @@ export function pauseCallTask(taskId) {
     headers: { Accept: 'application/json' }
   }).then((res) => parseResponse(res, '任务暂停失败'))
 }
+
+function tabFetcher(path, fallback) {
+  return (taskId, params = {}) => {
+    const query = new URLSearchParams()
+    Object.entries(params).forEach(([key, value]) => {
+      if (value === undefined || value === null || value === '') return
+      query.set(key, String(value))
+    })
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return fetch(`/api/call-tasks/${taskId}/${path}${suffix}`, {
+      headers: { Accept: 'application/json' }
+    }).then((res) => parseResponse(res, fallback))
+  }
+}
+
+export const fetchCallTaskUncalled = tabFetcher('uncalled', '未呼客户加载失败')
+export const fetchCallTaskCalled = tabFetcher('called', '已呼客户加载失败')
+export const fetchCallTaskFiltered = tabFetcher('filtered', '过滤客户加载失败')
+export const fetchCallTaskSms = tabFetcher('sms', '短信明细加载失败')
+export const fetchCallTaskLogs = tabFetcher('logs', '操作日志加载失败')

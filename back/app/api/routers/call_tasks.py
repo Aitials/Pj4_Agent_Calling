@@ -78,6 +78,71 @@ def get_task(task_id: int, refresh: bool = False) -> dict:
         raise _http_error(exc) from exc
 
 
+@router.get("/{task_id}/uncalled")
+def list_uncalled(
+    task_id: int,
+    page: int = 1,
+    page_size: int = 20,
+    refresh: bool = False,
+) -> dict:
+    try:
+        return call_task_service.list_uncalled(task_id, page, page_size, refresh)
+    except Exception as exc:  # noqa: BLE001
+        raise _http_error(exc) from exc
+
+
+@router.get("/{task_id}/called")
+def list_called(
+    task_id: int,
+    page: int = 1,
+    page_size: int = 20,
+    refresh: bool = False,
+) -> dict:
+    try:
+        return call_task_service.list_called(task_id, page, page_size, refresh)
+    except Exception as exc:  # noqa: BLE001
+        raise _http_error(exc) from exc
+
+
+@router.get("/{task_id}/filtered")
+def list_filtered(
+    task_id: int,
+    page: int = 1,
+    page_size: int = 20,
+    refresh: bool = False,
+) -> dict:
+    try:
+        return call_task_service.list_filtered(task_id, page, page_size, refresh)
+    except Exception as exc:  # noqa: BLE001
+        raise _http_error(exc) from exc
+
+
+@router.get("/{task_id}/sms")
+def list_sms(
+    task_id: int,
+    page: int = 1,
+    page_size: int = 20,
+    refresh: bool = False,
+) -> dict:
+    try:
+        return call_task_service.list_sms(task_id, page, page_size, refresh)
+    except Exception as exc:  # noqa: BLE001
+        raise _http_error(exc) from exc
+
+
+@router.get("/{task_id}/logs")
+def list_logs(
+    task_id: int,
+    page: int = 1,
+    page_size: int = 20,
+    refresh: bool = False,
+) -> dict:
+    try:
+        return call_task_service.list_logs(task_id, page, page_size, refresh)
+    except Exception as exc:  # noqa: BLE001
+        raise _http_error(exc) from exc
+
+
 @router.post("")
 def create_task(payload: TaskPayload) -> dict:
     try:

@@ -195,6 +195,13 @@ def _float(value) -> float:
         return 0.0
 
 
+def _text(value, default: str = "无") -> str:
+    if value is None:
+        return default
+    text = str(value).strip()
+    return text or default
+
+
 def status_label(status: str) -> str:
     return TASK_STATUS_LABELS.get((status or "").upper(), status or "-")
 
@@ -236,6 +243,7 @@ def _normalize_task(row: dict) -> dict:
         "create_time": row.get("createTime") or "",
         "next_start": row.get("nextStartDatetime") or "",
         "organization": row.get("organizationName") or "",
+        "creator": row.get("createUserName") or "",
         "priority": _int(row.get("priority")),
         "folder_id": str(row.get("folderId") or ""),
         "can_start": status in STARTABLE_TASK_STATUSES,
@@ -309,6 +317,63 @@ def _normalize_detail(data: dict, stats: dict) -> dict:
     answered = _int(stats.get("answeredTask"))
     duration_total = _float(stats.get("chatDurationTotal"))
     intents = _intent_rows(stats)
+    intent_total = sum(item["count"] for item in intents)
+    intent_a_count = sum(
+        item["count"]
+        for item in intents
+        if str(item["name"]).strip().upper().startswith("A")
+    )
+    intent_b_count = sum(
+        item["count"]
+        for item in intents
+        if str(item["name"]).strip().upper().startswith("B")
+    )
+    day_values = [str(item).upper() for item in (job.get("daysOfWeek") or [])]
+    day_values = [day for day in DAYS if day in set(day_values)]
+    days_text = "、".join(DAY_LABELS.get(day, day) for day in day_values) or "无"
+    mode_text = "自动" if str(job.get("mode") or "").upper() == "AUTO" else "手动"
+    redial_times = _int(job.get("redialTimes"))
+    redial_interval = _int(job.get("redialInterval"))
+    redial_text = (
+        f"{redial_times}次 / {redial_interval}分钟"
+        if redial_times or redial_interval
+        else "无"
+    )
+    intent_tag = "-"
+    tag = data.get("intentLevelTag")
+    if isinstance(tag, dict):
+        intent_tag = tag.get("name") or "-"
+    lines_text = (
+        "、".join(line["phone"] or line["name"] for line in lines if line["phone"] or line["name"])
+        or "-"
+    )
+    detail_fields = [
+        {"label": "创建日期", "value": _text(job.get("createTime"))},
+        {"label": "BOT名称", "value": _text(data.get("dialogFlowName") or job.get("dialogFlowName"))},
+        {"label": "任务标签", "value": intent_tag},
+        {"label": "任务id", "value": _text(job.get("robotCallJobId") or data.get("robotCallJobId"))},
+        {"label": "启动方式", "value": mode_text},
+        {
+            "label": "拨打时间段",
+            "value": f"{_text(job.get('dailyStartTime'), '-')} - {_text(job.get('dailyEndTime'), '-')} {days_text}",
+        },
+        {"label": "外呼线路", "value": lines_text},
+        {
+            "label": "BOT数量",
+            "value": f"{_int(job.get('robotCount') or job.get('baseRobotCount'))}个",
+        },
+        {"label": "风控策略", "value": _text(data.get("tenantCallInterceptName"))},
+        {"label": "自动重拨设置", "value": redial_text},
+        {"label": "意向微信推送", "value": "开启" if job.get("addWechatType") else "无"},
+        {"label": "加微推送", "value": "开启" if job.get("addWechatStatus") else "无"},
+        {"label": "多并发", "value": "开启" if job.get("enableConcurrency") else "关闭"},
+        {"label": "外呼前推送闪信", "value": _text(data.get("flashMessageTemplateName"))},
+        {"label": "挂机短信推送", "value": _text(data.get("smsTemplateName"))},
+        {"label": "短信自动补发", "value": "开启" if job.get("conditionCancelSend") else "关闭"},
+        {"label": "短信自动群发", "value": "开启" if job.get("autoImport") else "关闭"},
+        {"label": "内置预警", "value": "无"},
+        {"label": "任务描述", "value": _text(job.get("description"))},
+    ]
     return {
         "id": _int(job.get("robotCallJobId") or data.get("robotCallJobId")),
         "name": job.get("name") or "",
@@ -339,13 +404,38 @@ def _normalize_detail(data: dict, stats: dict) -> dict:
         },
         "stats": {
             "call_total": _int(stats.get("taskCallTotal")),
+            "customer_number": _int(stats.get("customerNumber")),
+            "called_customers": _int(
+                stats.get("totalAnsweredCall") or stats.get("answeredTask")
+            ),
             "answered": answered,
             "answer_rate": round(_float(stats.get("answeredRate")), 1),
             "avg_duration": round(duration_total / answered, 1) if answered else 0,
             "last_call_date": stats.get("lastCallOutDate") or "",
-            "intent_total": sum(item["count"] for item in intents),
             "filtered_rate": round(_float(stats.get("filteredRate")), 1),
+            "hangup_rate": round(_float(stats.get("customerHangupPercent")), 1),
+            "hangup_count": _int(stats.get("customerHangupNumber")),
+            "conversion_rate_wc": round(_float(stats.get("conversionRateWC")), 1),
+            "passive_add_wechat": _int(stats.get("addWechatPassive"))
+            + _int(stats.get("addWechatPassiveManual")),
+            "link_click_count": _int(stats.get("linkClickCount"))
+            + _int(stats.get("linkClickCountManual")),
+            "intent_total": intent_total,
+            "intent_a_count": intent_a_count,
+            "intent_b_count": intent_b_count,
+            "intent_a_rate": round(intent_a_count / intent_total * 100, 1)
+            if intent_total
+            else 0,
+            "intent_b_rate": round(intent_b_count / intent_total * 100, 1)
+            if intent_total
+            else 0,
+            "intent_ab_rate": round(
+                (intent_a_count + intent_b_count) / intent_total * 100, 1
+            )
+            if intent_total
+            else 0,
         },
+        "detail_fields": detail_fields,
         "intents": intents,
         "dial_result": _count_rows(stats.get("dialResult"), CALL_RESULT_LABELS),
         "customer_concern": _count_rows(stats.get("customerConcern")),
@@ -397,6 +487,25 @@ def list_tasks(
             if isinstance(row, dict) and row.get("robotCallJobId")
         ]
         items = [item for item in items if item["status"] != "ARCHIVED"]
+
+        stats_map = {}
+        if items:
+            try:
+                stats_map = tanyibot.post(
+                    "/apiEngine/robotCallJob/getJobStatsInfoList",
+                    [item["id"] for item in items],
+                ) or {}
+            except Exception as exc:  # noqa: BLE001 进度失败不阻断列表
+                log.warning("拉取任务进度失败：%s", exc)
+        for item in items:
+            stats = stats_map.get(str(item["id"])) or {}
+            total_tasks = _int(stats.get("taskTotal"))
+            completed = _int(stats.get("taskCompleted"))
+            item["task_total"] = total_tasks
+            item["task_completed"] = completed
+            item["task_filtered"] = _int(stats.get("filteredTask"))
+            item["progress_text"] = f"{completed}/{total_tasks}" if total_tasks else ""
+
         return {
             "items": items,
             "page": page,
@@ -441,6 +550,223 @@ def get_task(job_id: int, refresh: bool = False) -> dict:
 
     data, hit = cache.get_or_load(key, loader, DETAIL_TTL)
     return {**(data or {}), "cached": hit}
+
+
+def _gender_label(value) -> str:
+    return {"MALE": "男", "FEMALE": "女"}.get(str(value or "").upper(), "未知")
+
+
+def _join_sources(value) -> str:
+    if isinstance(value, list):
+        return "、".join(str(item) for item in value if item) or "-"
+    return str(value or "-")
+
+
+def _paged(data: dict, page: int, page_size: int, normalizer) -> dict:
+    rows = [
+        normalizer(row) for row in (data.get("content") or []) if isinstance(row, dict)
+    ]
+    return {
+        "items": rows,
+        "total": _int(data.get("totalElements")),
+        "page": page,
+        "page_size": page_size,
+        "pages": _int(data.get("pages")),
+    }
+
+
+def _cached_list(key: str, loader, refresh: bool) -> dict:
+    if refresh:
+        cache.delete(key)
+    data, hit = cache.get_or_load(key, loader, LIST_TTL)
+    return {**(data or {}), "cached": hit}
+
+
+def _normalize_uncalled(row: dict) -> dict:
+    return {
+        "id": _int(row.get("robotCallTaskId")),
+        "customer_name": row.get("customerPersonName") or "-",
+        "gender": _gender_label(row.get("gender")),
+        "phone": row.get("calledPhoneNumber") or "-",
+        "location": row.get("location") or "-",
+        "source": _join_sources(row.get("createSources")),
+        "first_import": row.get("createTime") or "",
+        "last_import": row.get("lastImportTime") or "",
+        "status": row.get("status") or "",
+        "runnable_status": row.get("runnableStatus") or "",
+    }
+
+
+def list_uncalled(job_id: int, page: int = 1, page_size: int = 20, refresh: bool = False) -> dict:
+    job_id = int(job_id)
+    page = max(1, int(page or 1))
+    page_size = max(1, min(100, int(page_size or 20)))
+    key = f"calltask:uncalled:{_version()}:{job_id}:{page}:{page_size}"
+
+    def loader() -> dict:
+        data = tanyibot.get(
+            "/apiEngine/robotCallTask/toBeCalledList",
+            params={
+                "pageNum": page,
+                "pageSize": page_size,
+                "robotCallJobId": job_id,
+                "systemType": SYSTEM_TYPE,
+            },
+        ) or {}
+        return _paged(data, page, page_size, _normalize_uncalled)
+
+    return _cached_list(key, loader, refresh)
+
+
+def _normalize_called(row: dict) -> dict:
+    status = str(row.get("resultStatus") or "")
+    return {
+        "id": row.get("callRecordId"),
+        "customer_name": row.get("customerPersonName") or "-",
+        "gender": _gender_label(row.get("customerPersonGender")),
+        "phone": row.get("calledPhoneNumber") or "-",
+        "location": row.get("location") or "-",
+        "intent": row.get("aiIntentLevelName") or row.get("realIntentLevelName") or "-",
+        "call_status": status,
+        "call_status_label": CALL_RESULT_LABELS.get(status.upper(), status or "-"),
+        "chat_duration": _int(row.get("chatDuration")),
+        "create_time": row.get("createTime") or "",
+        "call_type": row.get("callType") or "",
+        "audio_url": row.get("customerAudioUrl") or row.get("fullAudioUrl") or "",
+    }
+
+
+def list_called(job_id: int, page: int = 1, page_size: int = 20, refresh: bool = False) -> dict:
+    job_id = int(job_id)
+    page = max(1, int(page or 1))
+    page_size = max(1, min(100, int(page_size or 20)))
+    key = f"calltask:called:{_version()}:{job_id}:{page}:{page_size}"
+
+    def loader() -> dict:
+        data = tanyibot.post(
+            "/apiEngine/callRecord/getInfoList",
+            {
+                "pageNum": page,
+                "pageSize": page_size,
+                "robotCallJobId": job_id,
+                "earliestCreationTime": "",
+                "latestCreationTime": "",
+                "lastCallRecord": True,
+                "systemType": SYSTEM_TYPE,
+            },
+        ) or {}
+        return _paged(data, page, page_size, _normalize_called)
+
+    return _cached_list(key, loader, refresh)
+
+
+def _normalize_filtered(row: dict) -> dict:
+    return {
+        "customer_name": row.get("customerPersonName") or row.get("customerName") or "-",
+        "gender": _gender_label(row.get("gender") or row.get("customerPersonGender")),
+        "phone": row.get("calledPhoneNumber") or row.get("phoneNumber") or "-",
+        "location": row.get("location") or "-",
+        "source": _join_sources(row.get("createSources") or row.get("source")),
+        "call_count": _int(row.get("callCount")),
+        "filter_reason": (
+            row.get("filterReason")
+            or row.get("filteredType")
+            or row.get("filterType")
+            or "-"
+        ),
+        "filter_time": row.get("filterTime") or row.get("createTime") or "",
+    }
+
+
+def list_filtered(job_id: int, page: int = 1, page_size: int = 20, refresh: bool = False) -> dict:
+    job_id = int(job_id)
+    page = max(1, int(page or 1))
+    page_size = max(1, min(100, int(page_size or 20)))
+    key = f"calltask:filtered:{_version()}:{job_id}:{page}:{page_size}"
+
+    def loader() -> dict:
+        data = tanyibot.post(
+            "/apiEngine/filtertask/list",
+            {
+                "pageNum": page,
+                "pageSize": page_size,
+                "robotCallJobIdList": [job_id],
+                "lastFilter": True,
+                "called": False,
+                "systemType": SYSTEM_TYPE,
+            },
+        ) or {}
+        return _paged(data, page, page_size, _normalize_filtered)
+
+    return _cached_list(key, loader, refresh)
+
+
+def _normalize_sms(row: dict) -> dict:
+    return {
+        "call_record_id": row.get("callRecordId") or row.get("recordId") or "",
+        "customer_name": row.get("customerPersonName") or row.get("customerName") or "-",
+        "phone": row.get("calledPhoneNumber") or row.get("phoneNumber") or "-",
+        "send_status": row.get("sendStatus") or row.get("status") or "-",
+        "receive_status": row.get("receiveStatus") or "-",
+        "template": row.get("templateName") or row.get("smsTemplateName") or "-",
+        "send_time": row.get("sendTime") or row.get("createTime") or "",
+    }
+
+
+def list_sms(job_id: int, page: int = 1, page_size: int = 20, refresh: bool = False) -> dict:
+    job_id = int(job_id)
+    page = max(1, int(page or 1))
+    page_size = max(1, min(100, int(page_size or 20)))
+    key = f"calltask:sms:{_version()}:{job_id}:{page}:{page_size}"
+
+    def loader() -> dict:
+        data = tanyibot.get(
+            "/apiEngine/intentMessage/list",
+            params={
+                "pageNum": page,
+                "pageSize": page_size,
+                "robotCallJobId": job_id,
+                "systemType": SYSTEM_TYPE,
+            },
+        ) or {}
+        return _paged(data, page, page_size, _normalize_sms)
+
+    return _cached_list(key, loader, refresh)
+
+
+def _normalize_log(row: dict) -> dict:
+    content = row.get("operationContent") or []
+    if isinstance(content, list):
+        text = "、".join(str(item) for item in content if item)
+    else:
+        text = str(content)
+    return {
+        "operation_type": row.get("operationType") or "-",
+        "operation_content": text or row.get("description") or "-",
+        "operator": row.get("createdByUserName") or "-",
+        "time": row.get("createTime") or "",
+    }
+
+
+def list_logs(job_id: int, page: int = 1, page_size: int = 20, refresh: bool = False) -> dict:
+    job_id = int(job_id)
+    page = max(1, int(page or 1))
+    page_size = max(1, min(100, int(page_size or 20)))
+    key = f"calltask:logs:{_version()}:{job_id}:{page}:{page_size}"
+
+    def loader() -> dict:
+        data = tanyibot.get(
+            "/apiEngine/operationLog/jobLogList",
+            params={
+                "pageNum": page,
+                "pageSize": page_size,
+                "refId": job_id,
+                "systemType": SYSTEM_TYPE,
+            },
+        ) or {}
+        return _paged(data, page, page_size, _normalize_log)
+
+    return _cached_list(key, loader, refresh)
 
 
 def options() -> dict:

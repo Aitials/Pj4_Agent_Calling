@@ -1,12 +1,17 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { Message } from '@arco-design/web-vue'
 import EChart from '../components/EChart.vue'
 import EmptyBlock from '../components/EmptyBlock.vue'
 import CallTaskForm from '../components/CallTaskForm.vue'
 import {
   fetchCallTask,
+  fetchCallTaskCalled,
+  fetchCallTaskFiltered,
+  fetchCallTaskLogs,
   fetchCallTaskOptions,
+  fetchCallTaskSms,
+  fetchCallTaskUncalled,
   fetchCallTasks,
   pauseCallTask,
   startCallTask
@@ -48,39 +53,136 @@ const compactStatusOptions = [
 const DIAL_COLORS = ['#165DFF', '#00B42A', '#FF7D00', '#F53F3F', '#722ED1', '#14C9C9', '#FFC72E', '#86909C']
 
 const tabs = [
-  { key: 'overview', title: '任务概况' },
-  { key: 'uncalled', title: '未接通客户' },
-  { key: 'called', title: '已接通客户' },
-  { key: 'flow', title: '话术流程' },
-  { key: 'intent', title: '意向客户' },
-  { key: 'records', title: '通话明细' },
+  { key: 'overview', title: '运行概况' },
+  { key: 'uncalled', title: '未呼客户' },
+  { key: 'called', title: '已呼客户' },
+  { key: 'filtered', title: '过滤客户' },
+  { key: 'sms', title: '短信明细' },
+  { key: 'detail', title: '任务详情' },
   { key: 'logs', title: '操作日志' }
 ]
+
+const DATA_TABS = ['uncalled', 'called', 'filtered', 'sms', 'logs']
+const tableLoaders = {
+  uncalled: fetchCallTaskUncalled,
+  called: fetchCallTaskCalled,
+  filtered: fetchCallTaskFiltered,
+  sms: fetchCallTaskSms,
+  logs: fetchCallTaskLogs
+}
+
+const UNCALLED_STATUS_LABELS = {
+  NOT_STARTED: '未开始',
+  CALLING: '呼叫中',
+  CALLED: '已呼叫',
+  FILTERED: '已过滤',
+  FAILED: '呼叫失败'
+}
+
+const LOG_TYPE_LABELS = {
+  ROBOTCALLJOB_CREATE: '新建任务',
+  ROBOTCALLJOB_MODIFY: '编辑任务',
+  ROBOTCALLJOB_START: '开始任务',
+  ROBOTCALLJOB_PAUSE: '暂停任务',
+  ROBOTCALLJOB_ADD_ONE: '导入客户',
+  ROBOTCALLJOB_RESUME: '恢复任务',
+  ROBOTCALLJOB_DELETE: '删除任务'
+}
+
+function newTableState() {
+  return { items: [], total: 0, page: 1, pageSize: 20, loading: false, error: '' }
+}
+
+const tableState = reactive({
+  uncalled: newTableState(),
+  called: newTableState(),
+  filtered: newTableState(),
+  sms: newTableState(),
+  logs: newTableState()
+})
+
+const tableColumns = {
+  uncalled: [
+    { title: '客户名', dataIndex: 'customer_name', width: 140, ellipsis: true, tooltip: true },
+    { title: '性别', dataIndex: 'gender', width: 70 },
+    { title: '联系电话', dataIndex: 'phone', width: 140 },
+    { title: '号码归属地', dataIndex: 'location', width: 120, ellipsis: true },
+    { title: '来源平台', dataIndex: 'source', width: 140, ellipsis: true, tooltip: true },
+    { title: '首次导入', dataIndex: 'first_import', width: 170 },
+    { title: '最新导入', dataIndex: 'last_import', width: 170 },
+    { title: '执行状态', dataIndex: 'status_label', width: 100 }
+  ],
+  called: [
+    { title: '通话记录id', dataIndex: 'id', width: 150, ellipsis: true },
+    { title: '客户名', dataIndex: 'customer_name', width: 120, ellipsis: true },
+    { title: '性别', dataIndex: 'gender', width: 70 },
+    { title: '联系电话', dataIndex: 'phone', width: 140 },
+    { title: '号码归属地', dataIndex: 'location', width: 120, ellipsis: true },
+    { title: '客户意向', dataIndex: 'intent', width: 150, ellipsis: true, tooltip: true },
+    { title: '通话状态', dataIndex: 'call_status_label', width: 100 },
+    { title: '通话时长(秒)', dataIndex: 'chat_duration', width: 110 },
+    { title: '呼叫时间', dataIndex: 'create_time', width: 170 }
+  ],
+  filtered: [
+    { title: '客户名', dataIndex: 'customer_name', width: 140, ellipsis: true },
+    { title: '性别', dataIndex: 'gender', width: 70 },
+    { title: '联系电话', dataIndex: 'phone', width: 140 },
+    { title: '号码归属地', dataIndex: 'location', width: 120, ellipsis: true },
+    { title: '来源平台', dataIndex: 'source', width: 140, ellipsis: true, tooltip: true },
+    { title: '呼叫次数', dataIndex: 'call_count', width: 100 },
+    { title: '过滤原因', dataIndex: 'filter_reason', width: 160, ellipsis: true, tooltip: true },
+    { title: '过滤时间', dataIndex: 'filter_time', width: 170 }
+  ],
+  sms: [
+    { title: '通话记录id', dataIndex: 'call_record_id', width: 150, ellipsis: true },
+    { title: '客户名', dataIndex: 'customer_name', width: 140, ellipsis: true },
+    { title: '联系电话', dataIndex: 'phone', width: 140 },
+    { title: '发送状态', dataIndex: 'send_status', width: 110 },
+    { title: '接收状态', dataIndex: 'receive_status', width: 110 },
+    { title: '短信模板', dataIndex: 'template', width: 200, ellipsis: true, tooltip: true },
+    { title: '发送时间', dataIndex: 'send_time', width: 170 }
+  ],
+  logs: [
+    { title: '操作类型', dataIndex: 'type_label', width: 130 },
+    { title: '操作内容', dataIndex: 'operation_content', ellipsis: true, tooltip: true },
+    { title: '执行者', dataIndex: 'operator', width: 160 },
+    { title: '执行时间', dataIndex: 'time', width: 170 }
+  ]
+}
 
 const linesText = computed(() => {
   const lines = detail.value?.lines || []
   return lines.map((item) => item.phone || item.name || item.id).filter(Boolean).join('、') || '-'
 })
 
+function metric(value) {
+  if (value === undefined || value === null || value === '') return '-'
+  return value
+}
+
 const kpiCards = computed(() => {
   const task = detail.value
   if (!task) return []
+  const stats = task.stats || {}
+  const progress = task.progress || {}
   return [
-    { label: '导入客户数', value: task.progress?.total ?? 0 },
-    { label: '过滤客户数', value: task.progress?.filtered ?? 0 },
-    { label: '累计呼叫', value: task.stats?.call_total ?? 0 },
-    { label: '平均接通时长', value: `${task.stats?.avg_duration ?? 0}s` },
-    { label: '接通数', value: task.stats?.answered ?? 0 },
-    { label: '接通率', value: `${task.stats?.answer_rate ?? 0}%` },
-    { label: '意向客户数', value: task.stats?.intent_total ?? 0 },
-    { label: '任务进度', value: `${task.progress?.percent ?? 0}%` }
+    { label: '导入客户数', value: metric(progress.total) },
+    { label: '外呼客户数', value: metric(stats.called_customers) },
+    { label: '过滤客户数', value: metric(progress.filtered) },
+    { label: '总接听率', value: metric(stats.answer_rate), unit: '%' },
+    { label: '挂机率', value: metric(stats.hangup_rate), unit: '%' },
+    { label: '平均通话时长', value: metric(stats.avg_duration), unit: '秒' },
+    { label: 'AI同意加微信类客户', value: metric(stats.intent_a_rate), unit: '%' },
+    { label: 'B意向一级类客户占比', value: metric(stats.intent_b_rate), unit: '%' },
+    { label: 'AI同意加微信B意向类', value: metric(stats.intent_ab_rate), unit: '%' },
+    { label: '被动加微', value: metric(stats.passive_add_wechat) },
+    { label: '短链点击数', value: metric(stats.link_click_count) }
   ]
 })
 
 const intentRows = computed(() => detail.value?.intents || [])
 const dialRows = computed(() => detail.value?.dial_result || [])
 const concernRows = computed(() => detail.value?.customer_concern || [])
-const maxIntent = computed(() => Math.max(1, ...intentRows.value.map((item) => item.count)))
 const maxConcern = computed(() => Math.max(1, ...concernRows.value.map((item) => item.count)))
 
 const progressRows = computed(() => {
@@ -101,7 +203,8 @@ const progressRows = computed(() => {
   ]
 })
 
-const dialOption = computed(() => ({
+const intentOption = computed(() => ({
+  color: DIAL_COLORS,
   tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
   legend: {
     bottom: 0,
@@ -119,11 +222,31 @@ const dialOption = computed(() => ({
       avoidLabelOverlap: true,
       label: { show: false },
       itemStyle: { borderColor: '#fff', borderWidth: 2 },
-      data: dialRows.value.map((row, index) => ({
-        name: row.name,
-        value: row.count,
-        itemStyle: { color: DIAL_COLORS[index % DIAL_COLORS.length] }
-      }))
+      data: intentRows.value.map((row) => ({ name: row.name, value: row.count }))
+    }
+  ]
+}))
+
+const dialOption = computed(() => ({
+  color: DIAL_COLORS,
+  tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
+  legend: {
+    bottom: 0,
+    left: 'center',
+    icon: 'circle',
+    itemWidth: 8,
+    itemHeight: 8,
+    textStyle: { fontSize: 12, color: '#4E5969' }
+  },
+  series: [
+    {
+      type: 'pie',
+      radius: ['46%', '68%'],
+      center: ['50%', '44%'],
+      avoidLabelOverlap: true,
+      label: { show: false },
+      itemStyle: { borderColor: '#fff', borderWidth: 2 },
+      data: dialRows.value.map((row) => ({ name: row.name, value: row.count }))
     }
   ]
 }))
@@ -148,11 +271,68 @@ async function loadOptions() {
   }
 }
 
+function resetTables() {
+  Object.values(tableState).forEach((state) => {
+    state.items = []
+    state.total = 0
+    state.page = 1
+    state.error = ''
+  })
+}
+
+async function loadTable(key, { refresh = false } = {}) {
+  const state = tableState[key]
+  const loader = tableLoaders[key]
+  if (!state || !loader || !selectedId.value) return
+  state.loading = true
+  state.error = ''
+  try {
+    const data = await loader(selectedId.value, {
+      page: state.page,
+      page_size: state.pageSize,
+      refresh
+    })
+    let items = data.items || []
+    if (key === 'uncalled') {
+      items = items.map((item) => ({
+        ...item,
+        status_label: UNCALLED_STATUS_LABELS[item.status] || item.status || '-'
+      }))
+    }
+    if (key === 'logs') {
+      items = items.map((item) => ({
+        ...item,
+        type_label: LOG_TYPE_LABELS[item.operation_type] || item.operation_type || '-'
+      }))
+    }
+    state.items = items
+    state.total = data.total || 0
+  } catch (err) {
+    state.error = err.message || '数据加载失败'
+    state.items = []
+    state.total = 0
+  } finally {
+    state.loading = false
+  }
+}
+
+function onTabChange(key) {
+  activeTab.value = key
+  if (DATA_TABS.includes(key)) loadTable(key)
+}
+
+function onTablePageChange(key, page) {
+  if (!tableState[key]) return
+  tableState[key].page = page
+  loadTable(key)
+}
+
 async function selectTask(taskId) {
   selectedId.value = taskId
   detailLoading.value = true
   detailError.value = ''
   activeTab.value = 'overview'
+  resetTables()
   try {
     const data = await fetchCallTask(taskId)
     detail.value = data.task
@@ -225,14 +405,21 @@ function openEdit() {
   formVisible.value = true
 }
 
+async function afterAction() {
+  await refreshDetail()
+  await loadTasks({ refresh: true, keepSelection: true })
+  if (DATA_TABS.includes(activeTab.value)) {
+    await loadTable(activeTab.value, { refresh: true })
+  }
+}
+
 async function doStart() {
   if (!detail.value) return
   actionLoading.value = true
   try {
     const result = await startCallTask(detail.value.id)
     Message.success(result.message || '启动指令已提交')
-    await refreshDetail()
-    await loadTasks({ refresh: true, keepSelection: true })
+    await afterAction()
   } catch (err) {
     Message.error(err.message || '启动失败')
   } finally {
@@ -246,8 +433,7 @@ async function doPause() {
   try {
     const result = await pauseCallTask(detail.value.id)
     Message.success(result.message || '暂停指令已提交')
-    await refreshDetail()
-    await loadTasks({ refresh: true, keepSelection: true })
+    await afterAction()
   } catch (err) {
     Message.error(err.message || '暂停失败')
   } finally {
@@ -256,8 +442,7 @@ async function doPause() {
 }
 
 async function onSaved() {
-  await refreshDetail()
-  await loadTasks({ refresh: true, keepSelection: true })
+  await afterAction()
 }
 
 onMounted(() => {
@@ -309,7 +494,11 @@ onMounted(() => {
                   {{ task.status_label }}
                 </a-tag>
               </div>
-              <div class="task-item-meta">{{ task.create_time || '-' }}</div>
+              <div class="task-item-meta">
+                <span v-if="task.progress_text">进度 {{ task.progress_text }}</span>
+                <span>{{ task.creator || '-' }}</span>
+                <span>{{ task.create_time || '-' }}</span>
+              </div>
             </div>
             <EmptyBlock v-if="!listLoading && !tasks.length" />
           </a-spin>
@@ -366,7 +555,7 @@ onMounted(() => {
                 cancel-text="取消"
                 @ok="doStart"
               >
-                <a-button type="primary" size="small" :loading="actionLoading">启动</a-button>
+                <a-button type="primary" size="small" :loading="actionLoading">开始任务</a-button>
               </a-popconfirm>
               <a-popconfirm
                 v-if="detail.can_pause"
@@ -375,44 +564,41 @@ onMounted(() => {
                 cancel-text="取消"
                 @ok="doPause"
               >
-                <a-button status="warning" size="small" :loading="actionLoading">暂停</a-button>
+                <a-button status="warning" size="small" :loading="actionLoading">暂停任务</a-button>
               </a-popconfirm>
             </div>
           </div>
 
-          <a-tabs v-model:active-key="activeTab" class="detail-tabs">
+          <a-tabs v-model:active-key="activeTab" class="detail-tabs" @change="onTabChange">
             <a-tab-pane v-for="tab in tabs" :key="tab.key" :title="tab.title">
               <template v-if="tab.key === 'overview'">
                 <div class="kpi-grid">
                   <div v-for="card in kpiCards" :key="card.label" class="kpi-card">
                     <span class="kpi-label">{{ card.label }}</span>
-                    <b class="kpi-value">{{ card.value }}</b>
-                  </div>
-                </div>
-
-                <div class="section panel">
-                  <div class="section-head">
-                    <h4>客户意向分布</h4>
-                    <span class="muted">共 {{ detail.stats?.intent_total || 0 }} 个意向客户</span>
-                  </div>
-                  <div v-if="intentRows.length" class="bar-list">
-                    <div v-for="row in intentRows" :key="row.name" class="bar-row">
-                      <span class="bar-name">{{ row.name }}</span>
-                      <div class="bar-track">
-                        <div class="bar-fill" :style="{ width: barWidth(row.count, maxIntent) }"></div>
-                      </div>
-                      <span class="bar-value">{{ row.count }}</span>
+                    <div class="kpi-main">
+                      <b class="kpi-value">{{ card.value }}</b>
+                      <span v-if="card.unit" class="kpi-unit">{{ card.unit }}</span>
                     </div>
                   </div>
-                  <EmptyBlock v-else />
                 </div>
 
-                <div class="section panel">
-                  <div class="section-head">
-                    <h4>拨打状态</h4>
+                <div class="two-col">
+                  <div class="panel">
+                    <div class="section-head">
+                      <h4>客户意向分布</h4>
+                      <span class="muted">共 {{ detail.stats?.intent_total || 0 }} 个意向客户</span>
+                    </div>
+                    <EChart v-if="intentRows.length" :option="intentOption" :height="260" />
+                    <EmptyBlock v-else />
                   </div>
-                  <EChart v-if="dialRows.length" :option="dialOption" :height="260" />
-                  <EmptyBlock v-else />
+
+                  <div class="panel">
+                    <div class="section-head">
+                      <h4>拨打状态</h4>
+                    </div>
+                    <EChart v-if="dialRows.length" :option="dialOption" :height="260" />
+                    <EmptyBlock v-else />
+                  </div>
                 </div>
 
                 <div class="two-col">
@@ -453,10 +639,62 @@ onMounted(() => {
                 </div>
               </template>
 
-              <div v-else class="tab-placeholder">
-                <EmptyBlock />
-                <p class="muted">该标签页将在下一版接入</p>
-              </div>
+              <template v-else-if="tab.key === 'detail'">
+                <div class="detail-fields">
+                  <div
+                    v-for="field in detail.detail_fields"
+                    :key="field.label"
+                    class="field-row"
+                  >
+                    <span class="field-label">{{ field.label }}</span>
+                    <span class="field-value">{{ field.value }}</span>
+                  </div>
+                </div>
+              </template>
+
+              <template v-else>
+                <div class="table-panel">
+                  <div class="table-head">
+                    <span class="muted">共 {{ tableState[tab.key].total }} 条</span>
+                    <a-button
+                      size="mini"
+                      :loading="tableState[tab.key].loading"
+                      @click="loadTable(tab.key, { refresh: true })"
+                    >
+                      刷新
+                    </a-button>
+                  </div>
+
+                  <a-alert v-if="tableState[tab.key].error" type="error" class="table-alert">
+                    {{ tableState[tab.key].error }}
+                  </a-alert>
+
+                  <a-table
+                    :columns="tableColumns[tab.key]"
+                    :data="tableState[tab.key].items"
+                    :loading="tableState[tab.key].loading"
+                    :pagination="false"
+                    :bordered="{ cell: true }"
+                    size="small"
+                  >
+                    <template #empty>
+                      <EmptyBlock />
+                    </template>
+                  </a-table>
+
+                  <div class="table-pager">
+                    <a-pagination
+                      v-if="tableState[tab.key].total > tableState[tab.key].pageSize"
+                      :current="tableState[tab.key].page"
+                      :page-size="tableState[tab.key].pageSize"
+                      :total="tableState[tab.key].total"
+                      size="small"
+                      show-total
+                      @change="(page) => onTablePageChange(tab.key, page)"
+                    />
+                  </div>
+                </div>
+              </template>
             </a-tab-pane>
           </a-tabs>
         </template>
@@ -567,6 +805,9 @@ onMounted(() => {
 }
 
 .task-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
   margin-top: 4px;
   color: var(--text-3);
   font-size: 11px;
@@ -662,11 +903,22 @@ onMounted(() => {
   font-size: 12px;
 }
 
+.kpi-main {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
 .kpi-value {
   color: var(--text-1);
   font-size: 24px;
   font-weight: 600;
   line-height: 1;
+}
+
+.kpi-unit {
+  color: var(--text-3);
+  font-size: 12px;
 }
 
 .panel {
@@ -676,7 +928,10 @@ onMounted(() => {
   background: #fff;
 }
 
-.section {
+.two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
   margin-top: 16px;
 }
 
@@ -736,25 +991,60 @@ onMounted(() => {
   font-weight: 500;
 }
 
-.two-col {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-  margin-top: 16px;
-}
-
-.tab-placeholder {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 40px 0;
-}
-
 .overview-footer {
   display: flex;
   justify-content: flex-end;
   padding-top: 16px;
+}
+
+.detail-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 40px;
+  padding-top: 20px;
+}
+
+.field-row {
+  display: flex;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-light);
+  font-size: 13px;
+}
+
+.field-label {
+  flex: none;
+  width: 110px;
+  color: var(--text-3);
+}
+
+.field-value {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-1);
+  word-break: break-all;
+}
+
+.table-panel {
+  padding-top: 12px;
+}
+
+.table-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.table-alert {
+  margin-bottom: 10px;
+}
+
+.table-pager {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 12px;
 }
 
 @media (max-width: 1100px) {
@@ -781,6 +1071,10 @@ onMounted(() => {
   }
 
   .two-col {
+    grid-template-columns: 1fr;
+  }
+
+  .detail-fields {
     grid-template-columns: 1fr;
   }
 }
