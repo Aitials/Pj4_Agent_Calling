@@ -8,8 +8,9 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-load_dotenv(PROJECT_ROOT / ".env")
+PROJECT_ROOT = Path(__file__).resolve().parents[2]  # back/：代码与 state 根
+REPO_ROOT = Path(__file__).resolve().parents[3]     # 项目根：.env / .venv / front 所在
+load_dotenv(REPO_ROOT / ".env")
 
 DEFAULT_BASE_URL = "https://open.bigmodel.cn/api/paas/v4"
 DEFAULT_MODEL = "glm-4.5-air"

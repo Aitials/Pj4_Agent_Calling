@@ -18,12 +18,12 @@ import httpx
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad
 
-from app.core.config import PROJECT_ROOT, get_env
+from app.core.config import REPO_ROOT, get_env
 
 log = logging.getLogger("aicc")
 
 BASE_URL = get_env("AICC_BASE_URL", "https://aicc.tanyibot.com").strip().rstrip("/")
-_ENV_PATH = PROJECT_ROOT / ".env"
+_ENV_PATH = REPO_ROOT / ".env"
 # CryptoJS 里是 enc.Utf8.parse(key)，因此 key 是这串字符的 UTF-8 字节，共 24 字节 → AES-192
 _AES_KEY = b"tiihtNczf5v6AKRyjwEUhQ=="
 UA = (

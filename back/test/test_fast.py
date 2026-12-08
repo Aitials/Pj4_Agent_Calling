@@ -6,6 +6,7 @@ import unittest
 
 from test._common import (
     PROJECT_ROOT,
+    REPO_ROOT,
     SELFTESTS,
     missing_keys,
     python_exe,
@@ -67,7 +68,7 @@ class RequiredFilesTest(unittest.TestCase):
 class ConfigTest(unittest.TestCase):
     def setUp(self) -> None:
         self.env = read_env()
-        self.example = read_env(PROJECT_ROOT / ".env.example")
+        self.example = read_env(REPO_ROOT / ".env.example")
 
     def test_critical_keys_present(self) -> None:
         keys = (

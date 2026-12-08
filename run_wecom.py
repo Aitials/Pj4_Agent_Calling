@@ -10,6 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
+from pathlib import Path
+
+# 后端代码在 back/ 下，入口在根目录，需把 back/ 加入导入路径
+sys.path.insert(0, str(Path(__file__).resolve().parent / "back"))
 
 from app.clients import wecom_api
 from app.core.config import Settings, get_env

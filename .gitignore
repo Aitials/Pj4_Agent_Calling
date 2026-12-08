@@ -9,6 +9,10 @@ state/
 .workbuddy/
 .screenshots/
 AI messages/
+# 前端依赖与构建产物
+front/node_modules/
+front/dist/
+
 # 本地 md 文档不纳入版本库
 *.md
 /初步验收报告.md

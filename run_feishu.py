@@ -8,6 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
+from pathlib import Path
+
+# 后端代码在 back/ 下，入口在根目录，需把 back/ 加入导入路径
+sys.path.insert(0, str(Path(__file__).resolve().parent / "back"))
 
 # 必须在 asyncio.run 之前导入：lark_oapi.ws 在模块导入时就会抓取事件循环，
 # 若导入发生在事件循环运行中，子线程里 run_until_complete 会抛

@@ -8,7 +8,8 @@ import sys
 from pathlib import Path
 from typing import Iterable
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parents[1]  # back/：代码与 scripts/sql 根
+REPO_ROOT = Path(__file__).resolve().parents[2]     # 项目根：.env / .venv 所在
 TEST_ROOT = Path(__file__).resolve().parent
 DATA_DIR = TEST_ROOT / "data"
 
@@ -52,8 +53,8 @@ REQUIRED_TABLES = (
 def python_exe() -> str:
     """返回项目虚拟环境解释器，找不到时回退到当前解释器。"""
     candidates = (
-        PROJECT_ROOT / ".venv" / "Scripts" / "python.exe",
-        PROJECT_ROOT / ".venv" / "bin" / "python",
+        REPO_ROOT / ".venv" / "Scripts" / "python.exe",
+        REPO_ROOT / ".venv" / "bin" / "python",
         Path(sys.executable),
     )
     for candidate in candidates:
@@ -86,7 +87,7 @@ def run_command(cmd: Iterable[str], timeout: int = 300) -> tuple[int, str]:
 
 def read_env(path: Path | None = None) -> dict[str, str]:
     """读取 .env 的 KEY=VALUE，忽略注释与空行；不打印敏感值。"""
-    env_path = path or (PROJECT_ROOT / ".env")
+    env_path = path or (REPO_ROOT / ".env")
     if not env_path.exists():
         return {}
     result: dict[str, str] = {}
