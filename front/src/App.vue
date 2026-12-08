@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { IconCustomerService } from '@arco-design/web-vue/es/icon'
 import AppHeader from './components/AppHeader.vue'
 import AppSidebar from './components/AppSidebar.vue'
+import AppWatermark from './components/AppWatermark.vue'
 import DashboardHome from './views/DashboardHome.vue'
 import BillingHome from './views/BillingHome.vue'
 import TokenBalance from './views/TokenBalance.vue'
@@ -31,6 +32,7 @@ const currentView = computed(() => views[activeMenu.value] || null)
     <button class="help-fab" title="在线帮助">
       <IconCustomerService />
     </button>
+    <AppWatermark />
   </div>
 </template>
 
