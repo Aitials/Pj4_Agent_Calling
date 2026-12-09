@@ -24,7 +24,7 @@ const items = [
   { key: 'call-task', label: '呼叫任务', icon: IconPhone },
   { key: 'seat', label: '建设中~', icon: IconUserGroup },
   { key: 'history', label: '建设中~', icon: IconHistory },
-  { key: 'call-stats', label: '建设中~', icon: IconBarChart },
+  { key: 'call-stats', label: '通话统计', icon: IconBarChart },
   { key: 'opportunity', label: '建设中~', icon: IconBulb },
   { key: 'billing', label: '计费汇总', icon: IconFile },
   { key: 'robot', label: '建设中~', icon: IconRobot },

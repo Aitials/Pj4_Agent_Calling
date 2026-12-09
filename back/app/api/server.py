@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routers import (
     billing,
+    call_stats,
     call_tasks,
     dashboard,
     model_config,
@@ -51,6 +52,7 @@ app.include_router(token_balance.router)
 app.include_router(token_usage.router)
 app.include_router(model_config.router)
 app.include_router(call_tasks.router)
+app.include_router(call_stats.router)
 
 
 @app.get("/api/health")

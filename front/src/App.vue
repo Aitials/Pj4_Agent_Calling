@@ -8,13 +8,15 @@ import DashboardHome from './views/DashboardHome.vue'
 import BillingHome from './views/BillingHome.vue'
 import TokenUsage from './views/TokenUsage.vue'
 import CallTasks from './views/CallTasks.vue'
+import CallStats from './views/CallStats.vue'
 
 const activeMenu = ref('home')
 const views = {
   home: DashboardHome,
   billing: BillingHome,
   'token-usage': TokenUsage,
-  'call-task': CallTasks
+  'call-task': CallTasks,
+  'call-stats': CallStats
 }
 const currentView = computed(() => views[activeMenu.value] || null)
 </script>
