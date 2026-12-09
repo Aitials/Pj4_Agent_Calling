@@ -150,6 +150,16 @@ def reclaim_timeout(minutes: int = 10, max_retry: int = 3) -> int:
         conn.close()
 
 
+def count_pending() -> int:
+    """统计待分析任务数（PENDING / RETRY），用于额度不足时的积压展示。"""
+    row = _fetch_one(
+        "SELECT COUNT(*) AS cnt FROM `lead_brief` "
+        "WHERE `status` IN ('PENDING', 'RETRY')",
+        (),
+    )
+    return int(row.get("cnt") or 0) if row else 0
+
+
 def get_by_record(record_id: str) -> dict | None:
     return _fetch_one(
         "SELECT * FROM `lead_brief` WHERE `record_id` = %s LIMIT 1",

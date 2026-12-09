@@ -6,14 +6,14 @@ import AppSidebar from './components/AppSidebar.vue'
 import AppWatermark from './components/AppWatermark.vue'
 import DashboardHome from './views/DashboardHome.vue'
 import BillingHome from './views/BillingHome.vue'
-import TokenBalance from './views/TokenBalance.vue'
+import TokenUsage from './views/TokenUsage.vue'
 import CallTasks from './views/CallTasks.vue'
 
 const activeMenu = ref('home')
 const views = {
   home: DashboardHome,
   billing: BillingHome,
-  'token-balance': TokenBalance,
+  'token-usage': TokenUsage,
   'call-task': CallTasks
 }
 const currentView = computed(() => views[activeMenu.value] || null)

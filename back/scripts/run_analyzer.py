@@ -20,9 +20,12 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from app.profiles.registry import validate_profile_type  # noqa: E402
 from app.repositories import lead_brief_repo  # noqa: E402
-from app.services import analysis  # noqa: E402
+from app.services import analysis, llm_usage_service  # noqa: E402
 
 log = logging.getLogger("run_analyzer")
+
+# 额度不足时每 60 秒提醒一次，避免 10 秒轮询刷屏
+_last_quota_log = 0.0
 
 
 def setup_logging() -> None:
@@ -43,6 +46,20 @@ def worker_id() -> str:
 
 
 def run_once(batch: int, max_retry: int) -> int:
+    # 额度不足时不抢任务，让 lead_brief 保持 PENDING 自然积压；
+    # 不能先抢再等，否则超时回收会消耗 retry_count
+    if llm_usage_service.quota_exceeded():
+        global _last_quota_log
+        now = time.monotonic()
+        if now - _last_quota_log >= 60:
+            try:
+                pending = lead_brief_repo.count_pending()
+            except Exception:  # noqa: BLE001
+                pending = -1
+            log.warning("本月 Token 额度不足，暂停分析；当前积压 %s 条", pending)
+            _last_quota_log = now
+        return 0
+
     tasks = lead_brief_repo.claim_pending(batch, worker_id())
     if not tasks:
         return 0

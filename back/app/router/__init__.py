@@ -10,6 +10,7 @@ from app.agents.base_agent import BaseAgent
 from app.channels.base import Channel, IncomingMessage
 from app.core.config import Settings
 from app.repositories import memory
+from app.services import llm_usage_service
 
 log = logging.getLogger("router")
 
@@ -66,6 +67,19 @@ async def handle_message(channel: Channel, message: IncomingMessage) -> None:
         return
 
     async with _lock_for(conv_id):
+        exceeded, quota_message = llm_usage_service.chat_quota_exceeded()
+        if exceeded:
+            log.warning(
+                "Token 额度不足，拒绝聊天 channel=%s conversation=%s",
+                channel.name,
+                conv_id,
+            )
+            try:
+                await channel.reply_text(message, quota_message)
+            except Exception:  # noqa: BLE001
+                log.exception("发送额度不足提示失败")
+            return
+
         try:
             await channel.send_typing(message, True)
 

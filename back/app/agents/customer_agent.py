@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from app.core.config import Settings
 from app.repositories import analysis_repo, call_record_repo
-from app.services import profile_service
+from app.services import llm_usage_service, profile_service
 
 log = logging.getLogger("customer_agent")
 
@@ -433,7 +433,20 @@ def _settings() -> Settings:
 def run_customer_agent(record: dict) -> dict[str, Any]:
     """执行子 Agent，返回最终消息文本与解析出的 JSON（若有）。"""
     agent, prompt = build_customer_agent(record)
-    result = agent.invoke({"messages": [{"role": "user", "content": prompt}]})
+    collector = llm_usage_service.UsageCollector()
+    try:
+        result = agent.invoke(
+            {"messages": [{"role": "user", "content": prompt}]},
+            config={"callbacks": [collector]},
+        )
+    finally:
+        llm_usage_service.record(
+            scene="analyzer",
+            thread_id=None,
+            model=_settings().llm_model,
+            preview=str(record.get("record_id") or ""),
+            collector=collector,
+        )
     messages = result.get("messages") if isinstance(result, dict) else []
     text = ""
     if messages:

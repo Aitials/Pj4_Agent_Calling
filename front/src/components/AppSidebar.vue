@@ -28,7 +28,7 @@ const items = [
   { key: 'opportunity', label: '建设中~', icon: IconBulb },
   { key: 'billing', label: '计费汇总', icon: IconFile },
   { key: 'robot', label: '建设中~', icon: IconRobot },
-  { key: 'token-balance', label: 'Token余额', icon: IconSafe },
+  { key: 'token-usage', label: 'Token用量', icon: IconSafe },
   { key: 'settings', label: '建设中~', icon: IconSettings }
 ]
 </script>

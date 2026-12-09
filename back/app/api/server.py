@@ -12,7 +12,14 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routers import billing, call_tasks, dashboard, model_config, token_balance
+from app.api.routers import (
+    billing,
+    call_tasks,
+    dashboard,
+    model_config,
+    token_balance,
+    token_usage,
+)
 from app.core.config import get_env
 
 
@@ -41,6 +48,7 @@ app.add_middleware(
 app.include_router(dashboard.router)
 app.include_router(billing.router)
 app.include_router(token_balance.router)
+app.include_router(token_usage.router)
 app.include_router(model_config.router)
 app.include_router(call_tasks.router)
 

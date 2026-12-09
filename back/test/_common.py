@@ -39,6 +39,7 @@ REQUIRED_TABLES = (
     "intent_level_rule",
     "job_subject_map",
     "lead_brief",
+    "llm_usage_log",
     "outbound_job",
     "phone_blocklist",
     "sales_assignee",

@@ -17,6 +17,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.errors import GraphRecursionError
 
 from app.core.config import Settings, get_env
+from app.services import llm_usage_service
 from app.tools import ALL_TOOLS, tools_for
 
 log = logging.getLogger("agent")
@@ -156,6 +157,8 @@ class BaseAgent:
             base_url=settings.llm_base_url,
             model=settings.llm_model,
             temperature=settings.llm_temperature,
+            # 流式回复默认不带 usage，显式开启后才能在群聊/单聊里统计 token
+            stream_usage=True,
         )
         self.agent = create_agent(
             self.llm,
@@ -171,20 +174,25 @@ class BaseAgent:
 
         传 thread_id 时使用 checkpoint 中的历史；不传则为无记忆单轮。
         """
-        result = self.agent.invoke(
-            {"messages": [{"role": "user", "content": text}]},
-            config=_run_config(thread_id),
-        )
-        if isinstance(result, dict) and result.get("messages"):
-            return _message_text(result["messages"][-1].content)
-        return str(result)
+        collector, config = self._usage_config(text, thread_id)
+        try:
+            result = self.agent.invoke(
+                {"messages": [{"role": "user", "content": text}]},
+                config=config,
+            )
+            if isinstance(result, dict) and result.get("messages"):
+                return _message_text(result["messages"][-1].content)
+            return str(result)
+        finally:
+            self._record_usage(collector, text, thread_id)
 
     async def astream(self, text: str, thread_id: str | None = None):
         """流式产出文本增量，供聊天通道做打字机效果。"""
+        collector, config = self._usage_config(text, thread_id)
         try:
             async for event in self.agent.astream_events(
                 {"messages": [{"role": "user", "content": text}]},
-                config=_run_config(thread_id),
+                config=config,
                 version="v2",
             ):
                 if event["event"] == "on_tool_start":
@@ -203,3 +211,26 @@ class BaseAgent:
         except GraphRecursionError:
             log.warning("达到递归上限 %d，已中止本轮", AGENT_RECURSION_LIMIT)
             yield "处理步骤过多，已中止本轮。请补充任务名或任务 ID 后再发我一次，我重新查。"
+        finally:
+            self._record_usage(collector, text, thread_id)
+
+    def _usage_config(self, text: str, thread_id: str | None):
+        """为一次请求创建 collector，并挂到本轮 Agent 的 callbacks 上。"""
+        collector = llm_usage_service.UsageCollector()
+        config = _run_config(thread_id)
+        config["callbacks"] = [collector]
+        return collector, config
+
+    def _record_usage(
+        self, collector: llm_usage_service.UsageCollector, text: str, thread_id: str | None
+    ) -> None:
+        try:
+            llm_usage_service.record(
+                scene=self.channel or "cli",
+                thread_id=thread_id,
+                model=self.settings.llm_model,
+                preview=text,
+                collector=collector,
+            )
+        except Exception:  # noqa: BLE001
+            log.exception("LLM 用量记录失败 thread=%s", thread_id)

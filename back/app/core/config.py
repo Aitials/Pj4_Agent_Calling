@@ -16,6 +16,9 @@ DEFAULT_BASE_URL = "https://open.bigmodel.cn/api/paas/v4"
 DEFAULT_MODEL = "glm-4.5-air"
 DEFAULT_PROFILE_TYPE = "NONE"
 
+# 月度 Token 上限（聊天 + 分析共用）：超限后聊天拒绝回复，分析任务保持 PENDING 积压
+LLM_MONTHLY_TOKEN_LIMIT = 5_000_000
+
 
 def get_env(name: str, default: str = "") -> str:
     """读取环境变量（本模块导入时已加载 .env）。"""
