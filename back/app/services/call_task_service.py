@@ -34,6 +34,16 @@ LIST_TTL = 30
 DETAIL_TTL = 60
 PAUSABLE_STATUSES = {"IN_PROCESS", "IN_QUEUE", "RUNNABLE"}
 VERSION_KEY = "calltask:version"
+LIST_CACHE_VERSION = "v2"
+
+# 一知 statusSet 是“包含”语义，不传会连已归档一起返回；
+# 这里显式列出除 ARCHIVED 外的全部有效状态，让 totalElements 也不含归档。
+# WAIT_FOR_QUEUE 传进去会被平台判为“系统未知错误”，实际由 IN_QUEUE 覆盖。
+NON_ARCHIVED_STATUS_SET = (
+    "NOT_STARTED,IN_PROCESS,COMPLETED,RUNNABLE,USER_PAUSE,"
+    "SYSTEM_SUSPENDED,TERMINATE,IN_QUEUE,SYSTEM_HANG_UP,"
+    "WAITING_FOR_REDIAL,EXPIRED,ACCOUNT_DISABLE,MAINTAIN"
+)
 
 DAYS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"]
 MODES = ("MANUAL", "AUTO")
@@ -45,7 +55,7 @@ ORDER_TYPES = {
 }
 
 STATUS_FILTERS = {
-    "ALL": ("", "全部（不含已归档）"),
+    "ALL": (NON_ARCHIVED_STATUS_SET, "全部（不含已归档）"),
     "NOT_STARTED": ("NOT_STARTED", "未开始"),
     "RUNNING": ("IN_QUEUE,IN_PROCESS,RUNNABLE", "进行中 / 排队"),
     "PAUSED": (
@@ -459,7 +469,7 @@ def list_tasks(
     order = order_type if order_type in ORDER_TYPES else "CREATE_TIME"
 
     key = (
-        f"calltask:list:{_version()}:{page}:{page_size}:{status_key}:"
+        f"calltask:list:{LIST_CACHE_VERSION}:{_version()}:{page}:{page_size}:{status_key}:"
         f"{folder_id or ''}:{order}:{(keyword or '').strip()}"
     )
     if refresh:
