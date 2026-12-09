@@ -1,8 +1,8 @@
-"""行业适配器契约：公共层只依赖这些类型与接口。
+"""档案适配器契约：公共层只依赖这些类型与接口。
 
 设计原则：
-    - 公共层只认识 subject_key / subject_type / 通用联系人字段；
-    - 行业字段放在 SubjectDraft.fields / get_subject 返回的字典中；
+    - 公共层只认识 subject_key / version / 通用联系人字段；
+    - 版本字段放在 SubjectDraft.fields / get_subject 返回的字典中；
     - 主体级黑名单由公共 subject_blocklist 判断，适配器只提供行业额外限制。
 """
 
@@ -19,15 +19,15 @@ class Subject:
     """已存在的主体。"""
 
     subject_key: str
-    subject_type: str
+    version: str
     subject_name: str
 
 
 @dataclass
 class SubjectDraft:
-    """待创建/导入的主体，行业字段放 fields，不要求所有行业一致。"""
+    """待创建/导入的主体，版本字段放 fields，不要求所有版本一致。"""
 
-    subject_type: str
+    version: str
     subject_name: str
     external_id: str | None = None
     fields: dict[str, Any] = field(default_factory=dict)
@@ -55,13 +55,13 @@ class SubjectStats:
 
 
 class SubjectAdapter(ABC):
-    """行业适配器统一接口。"""
+    """档案版本适配器统一接口。"""
 
-    subject_type: str = "UNKNOWN"
+    version: str = "UNKNOWN"
 
     @abstractmethod
     def get_subject(self, subject_key: str) -> dict | None:
-        """按主体 ID 返回行业档案（含通用字段与行业字段）。"""
+        """按主体 ID 返回档案（含通用字段与版本字段）。"""
 
     @abstractmethod
     def get_subject_name(self, subject_key: str) -> str | None:
@@ -69,7 +69,7 @@ class SubjectAdapter(ABC):
 
     @abstractmethod
     def search_subjects(self, keyword: str, limit: int = 10) -> list[dict]:
-        """按行业可检索字段查询主体。"""
+        """按可检索字段查询主体。"""
 
     @abstractmethod
     def create_subject(self, draft: SubjectDraft) -> Subject:
@@ -77,7 +77,7 @@ class SubjectAdapter(ABC):
 
     @abstractmethod
     def update_subject(self, subject_key: str, data: dict) -> bool:
-        """更新行业档案字段。"""
+        """更新档案字段。"""
 
     @abstractmethod
     def import_subjects(self, rows: list[SubjectDraft]) -> dict:
@@ -85,14 +85,14 @@ class SubjectAdapter(ABC):
 
     @abstractmethod
     def analyze_context(self, subject_key: str) -> dict:
-        """返回行业分析上下文（供 AI 分析使用）。"""
+        """返回分析上下文（供 AI 分析使用）。"""
 
     @abstractmethod
     def refresh_aggregates(
         self, subject_key: str, stats: SubjectStats | None = None
     ) -> None:
-        """回写行业统计字段。"""
+        """回写统计字段。"""
 
     def is_subject_blocked(self, subject_key: str) -> bool:
-        """行业额外限制；默认无额外限制，不能替代公共黑名单。"""
+        """版本额外限制；默认无额外限制，不能替代公共黑名单。"""
         return False

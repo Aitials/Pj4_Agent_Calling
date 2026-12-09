@@ -15,7 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "back"))
 
 from app.agents.base_agent import BaseAgent
 from app.core.config import Settings
-from app.profiles.registry import validate_profile_type
+from app.profiles.bootstrap import register_builtin_adapters
+from app.profiles.registry import validate_profile_version
 from app.schemas.chat import AgentRequest, AgentResponse
 
 DEFAULT_INPUT = "你好，请用一句话介绍你自己。"
@@ -24,12 +25,13 @@ DEFAULT_INPUT = "你好，请用一句话介绍你自己。"
 def main() -> int:
     text = " ".join(sys.argv[1:]).strip() or DEFAULT_INPUT
 
+    register_builtin_adapters()
     try:
-        profile_type = validate_profile_type()
+        profile_version = validate_profile_version()
     except ValueError as exc:
         print(f"[配置错误] {exc}")
         return 1
-    print(f"行业类型: {profile_type}")
+    print(f"档案版本: {profile_version}")
 
     try:
         settings = Settings.load()

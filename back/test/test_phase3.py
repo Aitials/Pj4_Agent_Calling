@@ -8,32 +8,37 @@ from unittest import mock
 
 from app.core.ids import is_subject_key
 from app.profiles.base import SubjectAdapter, SubjectDraft
-from app.profiles.registry import get_adapter, validate_profile_type
+from app.profiles.registry import get_adapter, validate_profile_version
 from app.services import subject_link, subject_propagation
 
 
 class AdapterContractTest(unittest.TestCase):
     def test_core_none_adapter_registered(self) -> None:
-        with mock.patch.dict(os.environ, {"PROFILE_TYPE": "NONE"}):
+        with mock.patch.dict(os.environ, {"PROFILE_VERSION": "NONE"}):
             adapter = get_adapter()
         self.assertIsInstance(adapter, SubjectAdapter)
-        self.assertEqual(adapter.subject_type, "NONE")
+        self.assertEqual(adapter.version, "NONE")
         self.assertIs(get_adapter("NONE"), adapter)
 
-    def test_unknown_subject_type_rejected(self) -> None:
+    def test_unknown_version_rejected(self) -> None:
         with self.assertRaises(ValueError):
             get_adapter("VEHICLE")
 
-    def test_unknown_profile_type_rejected_at_startup(self) -> None:
-        with mock.patch.dict(os.environ, {"PROFILE_TYPE": "BASIC"}):
+    def test_unknown_profile_version_rejected_at_startup(self) -> None:
+        with mock.patch.dict(os.environ, {"PROFILE_VERSION": "BASIC"}):
             with self.assertRaises(ValueError):
-                validate_profile_type()
+                validate_profile_version()
             with self.assertRaises(ValueError):
                 get_adapter()
 
-    def test_empty_profile_type_defaults_to_none(self) -> None:
-        with mock.patch.dict(os.environ, {"PROFILE_TYPE": ""}):
-            self.assertEqual(validate_profile_type(), "NONE")
+    def test_unregistered_profile_version_rejected(self) -> None:
+        with mock.patch.dict(os.environ, {"PROFILE_VERSION": "UNKNOWN_VERSION"}):
+            with self.assertRaises(ValueError):
+                validate_profile_version()
+
+    def test_empty_profile_version_defaults_to_none(self) -> None:
+        with mock.patch.dict(os.environ, {"PROFILE_VERSION": ""}):
+            self.assertEqual(validate_profile_version(), "NONE")
 
     def test_none_adapter_is_safe_noop(self) -> None:
         adapter = get_adapter("NONE")
@@ -61,7 +66,7 @@ class AdapterContractTest(unittest.TestCase):
 
     def test_subject_draft_keeps_industry_fields(self) -> None:
         draft = SubjectDraft(
-            subject_type="BASIC",
+            version="BASIC",
             subject_name="测试主体",
             external_id="EXT-TEST",
             fields={"industry": "软件", "region": "杭州"},

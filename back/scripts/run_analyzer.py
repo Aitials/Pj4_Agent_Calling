@@ -18,7 +18,8 @@ import time
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from app.profiles.registry import validate_profile_type  # noqa: E402
+from app.profiles.bootstrap import register_builtin_adapters  # noqa: E402
+from app.profiles.registry import validate_profile_version  # noqa: E402
 from app.repositories import lead_brief_repo  # noqa: E402
 from app.services import analysis, llm_usage_service  # noqa: E402
 
@@ -81,12 +82,13 @@ def main() -> int:
     args = parser.parse_args()
 
     setup_logging()
+    register_builtin_adapters()
     try:
-        profile_type = validate_profile_type()
+        profile_version = validate_profile_version()
     except ValueError as exc:
         log.error("[配置错误] %s", exc)
         return 1
-    log.info("行业类型：%s", profile_type)
+    log.info("档案版本：%s", profile_version)
     reclaimed = lead_brief_repo.reclaim_timeout(args.lock_minutes, args.max_retry)
     if reclaimed:
         log.info("回收超时任务 %s 条", reclaimed)

@@ -29,7 +29,7 @@ MATCH_LABEL = {
 SUMMARY_COLUMNS = [
     ("序号", 4),
     ("主体名称", 28),
-    ("主体类型", 10),
+    ("档案版本", 12),
     ("最高意向", 8),
     ("号码数", 6),
 ]
@@ -84,7 +84,7 @@ def _render_detail(row: dict, heading: str = "") -> str:
         lines.append(heading)
 
     lines.append(f"主体名称：{_text(row.get('subject_name'))}")
-    lines.append(f"主体类型：{_text(row.get('subject_type'))}")
+    lines.append(f"档案版本：{_text(row.get('version'))}")
 
     call_times = int(row.get("call_times") or 0)
     last_call = _fmt_datetime(row.get("last_call_at"))
@@ -126,7 +126,7 @@ def _render_summary(rows: list[dict]) -> str:
         values = [
             str(index),
             _text(row.get("subject_name")),
-            _text(row.get("subject_type")),
+            _text(row.get("version")),
             INTENT.get(row.get("best_intent_level"), "-"),
             str(len(row.get("contacts") or [])),
         ]

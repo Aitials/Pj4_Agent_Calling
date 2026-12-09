@@ -200,7 +200,7 @@ def _call_detail_text(record: dict) -> str:
 def _profile_text(profile: dict) -> str:
     lines = [
         f"主体名称: {profile.get('subject_name') or '-'}",
-        f"主体类型: {profile.get('subject_type') or '-'}",
+        f"档案版本: {profile.get('version') or '-'}",
         f"累计外呼: {profile.get('call_times') or 0} 次",
         f"历史最高意向: {INTENT_LABELS.get(profile.get('best_intent_level'), profile.get('best_intent_level') or '-')}",
         f"最近意向: {INTENT_LABELS.get(profile.get('last_intent_level'), profile.get('last_intent_level') or '-')}",

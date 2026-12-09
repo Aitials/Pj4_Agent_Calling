@@ -28,6 +28,7 @@ from test import (
     test_job_subject_map,
     test_phase3,
     test_phase3_db,
+    test_profile_service,
     test_wecom_cards,
     test_wecom_identity,
 )
@@ -46,6 +47,7 @@ SUITES: dict[str, list[type[unittest.TestCase]]] = {
         test_phase3.AdapterContractTest,
         test_phase3.SubjectLinkTest,
         test_phase3.SubjectPropagationTest,
+        test_profile_service.ProfileServiceTest,
         test_blacklist_guard.BlocklistErrorTest,
         test_job_subject_map.JobSubjectMapTest,
         test_architecture.PublicLayerDependencyTest,

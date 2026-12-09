@@ -14,7 +14,7 @@ load_dotenv(REPO_ROOT / ".env")
 
 DEFAULT_BASE_URL = "https://open.bigmodel.cn/api/paas/v4"
 DEFAULT_MODEL = "glm-4.5-air"
-DEFAULT_PROFILE_TYPE = "NONE"
+DEFAULT_PROFILE_VERSION = "NONE"
 
 # 月度 Token 上限（聊天 + 分析共用）：超限后聊天拒绝回复，分析任务保持 PENDING 积压
 LLM_MONTHLY_TOKEN_LIMIT = 5_000_000
@@ -25,11 +25,11 @@ def get_env(name: str, default: str = "") -> str:
     return os.getenv(name, default)
 
 
-def current_profile_type() -> str:
-    """当前行业类型；每次读取环境，便于测试与运行时切换。"""
+def current_profile_version() -> str:
+    """当前档案版本；每次读取环境，便于测试与运行时切换。"""
     return (
-        get_env("PROFILE_TYPE", DEFAULT_PROFILE_TYPE).strip().upper()
-        or DEFAULT_PROFILE_TYPE
+        get_env("PROFILE_VERSION", DEFAULT_PROFILE_VERSION).strip().upper()
+        or DEFAULT_PROFILE_VERSION
     )
 
 

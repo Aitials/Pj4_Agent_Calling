@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS `import_batch` (
   `file_name`        VARCHAR(255)    NOT NULL                COMMENT '原始文件名',
   `total_rows`       INT UNSIGNED    NOT NULL DEFAULT 0      COMMENT '文件总行数',
   `subject_count`    INT UNSIGNED    NOT NULL DEFAULT 0      COMMENT '归并后主体数',
-  `subject_type`     VARCHAR(16)     NOT NULL                COMMENT '主体类型：ENTERPRISE/BASIC/VEHICLE',
+  `version`          VARCHAR(32)     NOT NULL                COMMENT '档案版本：DEMO_V1/QICHACHA_V1/VEHICLE_V1',
   `contact_count`    INT UNSIGNED    NOT NULL DEFAULT 0      COMMENT '实际入库号码数',
   `duplicated_count` INT UNSIGNED    NOT NULL DEFAULT 0      COMMENT '重复行数（文件内 + 库内）',
   `invalid_count`    INT UNSIGNED    NOT NULL DEFAULT 0      COMMENT '无效行数，如信用代码缺失、号码非法',

@@ -42,6 +42,16 @@ def connect() -> pymysql.connections.Connection:
     )
 
 
+def table_columns(cur: pymysql.cursors.Cursor, table: str) -> set[str]:
+    cur.execute(f"SHOW COLUMNS FROM `{table}`")
+    return {str(row[0]) for row in cur.fetchall()}
+
+
+def table_indexes(cur: pymysql.cursors.Cursor, table: str) -> set[str]:
+    cur.execute(f"SHOW INDEX FROM `{table}`")
+    return {str(row[2]) for row in cur.fetchall()}
+
+
 def load_seed_statements() -> list[str]:
     sql_path = DATA_DIR / "seed_call_record.sql"
     text = sql_path.read_text(encoding="utf-8")
@@ -118,6 +128,54 @@ class DbSchemaTest(unittest.TestCase):
         database = str(env.get("MYSQL_DATABASE", "")).strip().lower()
         self.assertNotIn(database, {"agent_calling", "prod", "production"})
         self.assertIn("test", database, "MYSQL_DATABASE 看起来不是测试库，拒绝执行 db 套件")
+
+    def test_subject_profile_schema(self) -> None:
+        conn = connect()
+        try:
+            with conn.cursor() as cur:
+                subject_cols = table_columns(cur, "subject")
+                self.assertIn("version", subject_cols)
+                self.assertNotIn("subject_type", subject_cols)
+
+                profile_cols = table_columns(cur, "subject_profile_data")
+                self.assertIn("custom_fields", profile_cols)
+
+                definition_cols = table_columns(cur, "profile_field_definition")
+                self.assertIn("version", definition_cols)
+                self.assertIn("field_key", definition_cols)
+
+                subject_indexes = table_indexes(cur, "subject")
+                self.assertIn("uk_subject_key", subject_indexes)
+                self.assertIn("uk_version_external", subject_indexes)
+
+                definition_indexes = table_indexes(cur, "profile_field_definition")
+                self.assertIn("uk_version_field", definition_indexes)
+        finally:
+            conn.close()
+
+    def test_import_batch_version_column(self) -> None:
+        conn = connect()
+        try:
+            with conn.cursor() as cur:
+                columns = table_columns(cur, "import_batch")
+        finally:
+            conn.close()
+        self.assertIn("version", columns)
+        self.assertNotIn("subject_type", columns)
+
+    def test_demo_field_definitions(self) -> None:
+        conn = connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT COUNT(*) FROM `profile_field_definition` "
+                    "WHERE `version` = %s AND `is_enabled` = 1",
+                    ("DEMO_V1",),
+                )
+                count = int(cur.fetchone()[0] or 0)
+        finally:
+            conn.close()
+        self.assertGreaterEqual(count, 5, "DEMO_V1 字段定义不足 5 条")
 
 
 @unittest.skipUnless(opt_in("RUN_DB_TESTS"), "需 RUN_DB_TESTS=1 显式开启")

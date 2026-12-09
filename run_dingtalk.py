@@ -19,7 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "back"))
 
 from app.clients import dingtalk_api
 from app.core.config import DINGTALK_CARD_TEMPLATE_FORM, Settings, get_env
-from app.profiles.registry import validate_profile_type
+from app.profiles.bootstrap import register_builtin_adapters
+from app.profiles.registry import validate_profile_version
 from app.router import run_channel, setup_logging
 
 log = logging.getLogger("run_dingtalk")
@@ -28,11 +29,12 @@ log = logging.getLogger("run_dingtalk")
 def main() -> None:
     setup_logging()
 
+    register_builtin_adapters()
     try:
-        profile_type = validate_profile_type()
+        profile_version = validate_profile_version()
     except ValueError as exc:
         raise SystemExit(f"[配置错误] {exc}") from exc
-    log.info("行业类型：%s", profile_type)
+    log.info("档案版本：%s", profile_version)
 
     if not dingtalk_api.is_configured():
         raise SystemExit("缺少 DINGTALK_CLIENT_ID / DINGTALK_CLIENT_SECRET，请先在 .env 中配置")

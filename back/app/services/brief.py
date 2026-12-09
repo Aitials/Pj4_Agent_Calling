@@ -44,7 +44,7 @@ def build_markdown(record: dict, analysis: dict, profile: dict | None) -> str:
         "",
         "## 一、客户与主体",
         f"- 主体名称：{company}",
-        f"- 主体类型：{_text((profile or {}).get('subject_type'))}",
+        f"- 档案版本：{_text((profile or {}).get('version'))}",
         f"- 联系电话：{_text(record.get('customer_phone'))}",
         f"- 历史外呼：{int((profile or {}).get('call_times') or 0)} 次",
         "",
