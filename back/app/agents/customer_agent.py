@@ -17,6 +17,7 @@ from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field, ValidationError
 
 from app.core.config import Settings
+from app.core.think_filter import strip_thinking
 from app.repositories import analysis_repo, call_record_repo
 from app.services import llm_usage_service, profile_service
 
@@ -514,6 +515,7 @@ def run_customer_agent(record: dict) -> dict[str, Any]:
     if messages:
         content = getattr(messages[-1], "content", "")
         text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+        text = strip_thinking(text)
     return {"text": text, "parsed": _extract_json(text)}
 
 

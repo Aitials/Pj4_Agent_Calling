@@ -10,13 +10,14 @@ import logging
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import AgentMiddleware, ModelRequest
-from langchain_core.messages import AnyMessage, HumanMessage, trim_messages
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, trim_messages
 from langchain_core.messages.utils import count_tokens_approximately
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.errors import GraphRecursionError
 
 from app.core.config import Settings, get_env
+from app.core.think_filter import ThinkingFilter, strip_thinking
 from app.services import llm_usage_service
 from app.tools import ALL_TOOLS, tools_for
 
@@ -71,6 +72,32 @@ def _message_text(content) -> str:
     return str(content)
 
 
+def _clean_message(message: AnyMessage) -> AnyMessage:
+    """清洗历史里的思考段：老会话已经存下污染内容，送入模型前必须再洗一遍。"""
+    if not isinstance(message, AIMessage):
+        return message
+    content = message.content
+    if isinstance(content, str):
+        cleaned = strip_thinking(content)
+        if cleaned != content:
+            return message.model_copy(update={"content": cleaned})
+        return message
+    if isinstance(content, list):
+        blocks = []
+        changed = False
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "text":
+                text = str(block.get("text") or "")
+                cleaned = strip_thinking(text)
+                if cleaned != text:
+                    block = {**block, "text": cleaned}
+                    changed = True
+            blocks.append(block)
+        if changed:
+            return message.model_copy(update={"content": blocks})
+    return message
+
+
 def _slice_recent_rounds(messages: list[AnyMessage], max_rounds: int) -> list[AnyMessage]:
     """从后往前保留最近 max_rounds 个用户轮次。
 
@@ -116,7 +143,8 @@ class _TrimHistoryMiddleware(AgentMiddleware):
     @staticmethod
     def _prepare(request: ModelRequest) -> ModelRequest:
         original = list(request.messages)
-        trimmed = trim_history_messages(original)
+        cleaned = [_clean_message(msg) for msg in original]
+        trimmed = trim_history_messages(cleaned)
         if len(trimmed) != len(original):
             log.info(
                 "上下文裁剪：%d → %d 条（上限 %d 轮 / %d tokens）",
@@ -181,7 +209,7 @@ class BaseAgent:
                 config=config,
             )
             if isinstance(result, dict) and result.get("messages"):
-                return _message_text(result["messages"][-1].content)
+                return strip_thinking(_message_text(result["messages"][-1].content))
             return str(result)
         finally:
             self._record_usage(collector, text, thread_id)
@@ -189,6 +217,7 @@ class BaseAgent:
     async def astream(self, text: str, thread_id: str | None = None):
         """流式产出文本增量，供聊天通道做打字机效果。"""
         collector, config = self._usage_config(text, thread_id)
+        thinking_filter = ThinkingFilter()
         try:
             async for event in self.agent.astream_events(
                 {"messages": [{"role": "user", "content": text}]},
@@ -207,12 +236,17 @@ class BaseAgent:
                     continue
                 content = event["data"]["chunk"].content
                 if isinstance(content, str) and content:
-                    yield content
+                    cleaned = thinking_filter.feed(content)
+                    if cleaned:
+                        yield cleaned
         except GraphRecursionError:
             log.warning("达到递归上限 %d，已中止本轮", AGENT_RECURSION_LIMIT)
             yield "处理步骤过多，已中止本轮。请补充任务名或任务 ID 后再发我一次，我重新查。"
         finally:
             self._record_usage(collector, text, thread_id)
+        tail = thinking_filter.flush()
+        if tail:
+            yield tail
 
     def _usage_config(self, text: str, thread_id: str | None):
         """为一次请求创建 collector，并挂到本轮 Agent 的 callbacks 上。"""
