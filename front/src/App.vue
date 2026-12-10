@@ -9,25 +9,51 @@ import BillingHome from './views/BillingHome.vue'
 import TokenUsage from './views/TokenUsage.vue'
 import CallTasks from './views/CallTasks.vue'
 import CallStats from './views/CallStats.vue'
+import CustomerProfile from './views/CustomerProfile.vue'
+import FieldManage from './views/FieldManage.vue'
+import ImportData from './views/ImportData.vue'
 
-const activeMenu = ref('home')
-const views = {
+const activeModule = ref('call-center')
+const menuState = ref({
+  'call-center': 'home',
+  customer: 'customer-profile',
+  fields: 'field-manage'
+})
+
+const activeMenu = computed({
+  get: () => menuState.value[activeModule.value] || '',
+  set: (value) => {
+    menuState.value[activeModule.value] = value
+  }
+})
+
+const callCenterViews = {
   home: DashboardHome,
   billing: BillingHome,
   'token-usage': TokenUsage,
   'call-task': CallTasks,
   'call-stats': CallStats
 }
-const currentView = computed(() => views[activeMenu.value] || null)
+const currentCallCenterView = computed(
+  () => callCenterViews[activeMenu.value] || null
+)
 </script>
 
 <template>
   <div class="app">
-    <AppHeader />
+    <AppHeader v-model:active-module="activeModule" />
     <div class="app-body">
-      <AppSidebar v-model="activeMenu" />
+      <AppSidebar :module="activeModule" v-model="activeMenu" />
       <main class="app-main">
-        <component :is="currentView" v-if="currentView" />
+        <CustomerProfile v-if="activeModule === 'customer'" />
+        <template v-else-if="activeModule === 'fields'">
+          <ImportData v-if="activeMenu === 'data-import'" />
+          <FieldManage v-else />
+        </template>
+        <component
+          :is="currentCallCenterView"
+          v-else-if="activeModule === 'call-center' && currentCallCenterView"
+        />
         <div v-else class="card placeholder">该模块尚未接入</div>
       </main>
     </div>

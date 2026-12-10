@@ -84,8 +84,8 @@ class SubjectAdapter(ABC):
         """批量导入主体，返回统计结果。"""
 
     @abstractmethod
-    def analyze_context(self, subject_key: str) -> dict:
-        """返回分析上下文（供 AI 分析使用）。"""
+    def analyze_context(self, subject_key: str, agent_visible_only: bool = True) -> dict:
+        """返回分析上下文（供 AI 分析使用）；网页展示可关闭 Agent 可见性过滤。"""
 
     @abstractmethod
     def refresh_aggregates(

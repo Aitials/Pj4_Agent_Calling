@@ -19,6 +19,7 @@ import sys
 import unittest
 
 from test import (
+    test_api_subjects,
     test_architecture,
     test_blacklist_guard,
     test_channels,
@@ -27,8 +28,11 @@ from test import (
     test_fast,
     test_integration,
     test_job_subject_map,
+    test_import_api,
+    test_import_service,
     test_phase3,
     test_phase3_db,
+    test_profile_field_api,
     test_profile_service,
     test_wecom_cards,
     test_wecom_identity,
@@ -53,6 +57,14 @@ SUITES: dict[str, list[type[unittest.TestCase]]] = {
         test_blacklist_guard.BlocklistErrorTest,
         test_job_subject_map.JobSubjectMapTest,
         test_architecture.PublicLayerDependencyTest,
+        test_api_subjects.SubjectApiTest,
+        test_profile_field_api.ProfileFieldApiTest,
+        test_profile_field_api.ProfileFieldServiceTest,
+        test_import_api.ImportApiTest,
+        test_import_service.MappingTest,
+        test_import_service.ConvertTest,
+        test_import_service.EvaluateTest,
+        test_import_service.ExecuteTest,
     ],
     "db": [
         test_db.DbSchemaTest,

@@ -9,6 +9,9 @@
 
 from __future__ import annotations
 
+import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -17,11 +20,26 @@ from app.api.routers import (
     call_stats,
     call_tasks,
     dashboard,
+    imports,
     model_config,
+    profile_field,
+    subjects,
     token_balance,
     token_usage,
 )
 from app.core.config import get_env
+from app.services import excel_import
+
+log = logging.getLogger("admin_api")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    try:
+        excel_import.cleanup()
+    except Exception:  # noqa: BLE001
+        log.exception("导入模块启动清理失败")
+    yield
 
 
 def _cors_origins() -> list[str]:
@@ -36,6 +54,7 @@ app = FastAPI(
     version="0.1.0",
     docs_url="/api/docs",
     openapi_url="/api/openapi.json",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -53,6 +72,9 @@ app.include_router(token_usage.router)
 app.include_router(model_config.router)
 app.include_router(call_tasks.router)
 app.include_router(call_stats.router)
+app.include_router(subjects.router)
+app.include_router(profile_field.router)
+app.include_router(imports.router)
 
 
 @app.get("/api/health")

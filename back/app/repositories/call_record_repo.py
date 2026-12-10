@@ -178,6 +178,52 @@ def list_subject_history(
         conn.close()
 
 
+def list_subject_calls(subject_key: str, page: int = 1, size: int = 20) -> dict:
+    """网页档案页：按主体分页查询历史通话概要（不含 ASR 正文）。"""
+    key = str(subject_key or "").strip()
+    page = max(1, int(page or 1))
+    size = max(1, min(int(size or 20), 100))
+    if not key:
+        return {"items": [], "total": 0, "page": page, "size": size}
+
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT COUNT(*) AS total FROM `call_record` WHERE `subject_key` = %s",
+                (key,),
+            )
+            row = cur.fetchone()
+            total = int(row.get("total") or 0) if row else 0
+            if total == 0:
+                return {"items": [], "total": 0, "page": page, "size": size}
+
+            cur.execute(
+                "SELECT c.`record_id`, c.`customer_phone`, c.`call_time`, c.`duration`, "
+                "       c.`call_status`, c.`status_raw`, c.`supplier_level`, "
+                "       c.`intent_level_tag_id`, c.`intent_level_code`, c.`chat_round`, "
+                "       c.`hangup_by`, c.`last_message`, c.`local_job_no`, "
+                "       c.`record_expire_at`, "
+                "       EXISTS("
+                "         SELECT 1 FROM `agent_analysis` a WHERE a.`record_id` = c.`record_id`"
+                "       ) AS `has_analysis` "
+                "FROM `call_record` c "
+                "WHERE c.`subject_key` = %s "
+                "ORDER BY c.`call_time` DESC, c.`id` DESC LIMIT %s OFFSET %s",
+                (key, size, (page - 1) * size),
+            )
+            items = list(cur.fetchall())
+    except pymysql.MySQLError as exc:
+        log.warning("查询主体通话列表失败 subject=%s：%s", key, exc)
+        return {"items": [], "total": 0, "page": page, "size": size}
+    finally:
+        conn.close()
+
+    for item in items:
+        item["has_analysis"] = 1 if item.get("has_analysis") else 0
+    return {"items": items, "total": total, "page": page, "size": size}
+
+
 def _serialize(column: str, value: Any) -> Any:
     if column in _JSON_COLUMNS:
         if value is None:

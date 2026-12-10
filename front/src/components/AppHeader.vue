@@ -9,19 +9,33 @@ import {
   IconSettings
 } from '@arco-design/web-vue/es/icon'
 
-const menus = ['呼叫中心','客户档案']
+const props = defineProps({
+  activeModule: { type: String, default: 'call-center' }
+})
+const emit = defineEmits(['update:activeModule'])
+
+const menus = [
+  { key: 'call-center', label: '呼叫中心' },
+  { key: 'customer', label: '客户档案' },
+  { key: 'fields', label: '字段管理' }
+]
+
+function selectModule(key) {
+  if (key !== props.activeModule) emit('update:activeModule', key)
+}
 </script>
 
 <template>
   <header class="topbar">
     <nav class="topnav">
       <a
-        v-for="(item, index) in menus"
-        :key="item"
+        v-for="item in menus"
+        :key="item.key"
         class="topnav-item"
-        :class="{ active: index === 0 }"
+        :class="{ active: activeModule === item.key }"
+        @click="selectModule(item.key)"
       >
-        {{ item }}
+        {{ item.label }}
       </a>
       <span class="gear"><IconSettings /></span>
     </nav>

@@ -5,7 +5,9 @@ from __future__ import annotations
 from app.repositories import subject_repo
 
 
-def build(subject_key: str, version: str | None = None) -> dict:
+def build(
+    subject_key: str, version: str | None = None, *, agent_visible_only: bool = True
+) -> dict:
     subject = subject_repo.get_subject(subject_key)
     if not subject:
         return {}
@@ -13,7 +15,7 @@ def build(subject_key: str, version: str | None = None) -> dict:
     actual_version = str(subject.get("version") or version or "").strip().upper()
     data = subject_repo.get_profile_data(subject_key)
     definitions = subject_repo.get_field_definitions(
-        actual_version, agent_visible_only=True
+        actual_version, agent_visible_only=agent_visible_only
     )
 
     attributes: list[dict] = []
@@ -41,6 +43,8 @@ def build(subject_key: str, version: str | None = None) -> dict:
             "subject_name": subject.get("subject_name"),
             "external_id": subject.get("external_id"),
             "note": subject.get("note"),
+            "created_at": subject.get("created_at"),
+            "updated_at": subject.get("updated_at"),
         },
         "profile_attributes": attributes,
         "contacts": subject.get("contacts") or [],

@@ -183,6 +183,105 @@ def get_by_id(analysis_id: int) -> dict | None:
         conn.close()
 
 
+_LIST_COLUMNS = (
+    "id",
+    "lead_brief_id",
+    "version",
+    "record_id",
+    "subject_key",
+    "customer_phone",
+    "intent_level",
+    "reason",
+    "quote",
+    "demand",
+    "budget",
+    "objection",
+    "blocked",
+    "block_reason",
+    "suggestion",
+    "best_follow_at",
+    "supplier_level",
+    "level_consistent",
+    "customer_needs",
+    "concerns",
+    "objections",
+    "intent_evidence",
+    "opening",
+    "value_points",
+    "objection_handling",
+    "next_action",
+    "model",
+    "analyzed_at",
+)
+
+
+def _decode_json_fields(row: dict) -> dict:
+    for field in _JSON_FIELDS:
+        value = row.get(field)
+        if isinstance(value, (bytes, bytearray)):
+            value = value.decode("utf-8")
+        if isinstance(value, str):
+            try:
+                row[field] = json.loads(value)
+            except ValueError:
+                pass
+    return row
+
+
+def list_by_subject(
+    subject_key: str, page: int = 1, size: int = 20, latest_only: bool = False
+) -> dict:
+    """网页档案页：按主体分页查询 AI 分析记录。"""
+    key = str(subject_key or "").strip()
+    page = max(1, int(page or 1))
+    size = max(1, min(int(size or 20), 100))
+    if not key:
+        return {"items": [], "total": 0, "page": page, "size": size}
+
+    latest_condition = (
+        " AND a.`id` IN ("
+        "  SELECT MAX(x.`id`) FROM `agent_analysis` x "
+        "  WHERE x.`subject_key` = %s GROUP BY x.`record_id`"
+        ")"
+    )
+
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            count_sql = "SELECT COUNT(*) AS total FROM `agent_analysis` a WHERE a.`subject_key` = %s"
+            count_params: tuple = (key,)
+            if latest_only:
+                count_sql += latest_condition
+                count_params = (key, key)
+            cur.execute(count_sql, count_params)
+            row = cur.fetchone()
+            total = int(row.get("total") or 0) if row else 0
+            if total == 0:
+                return {"items": [], "total": 0, "page": page, "size": size}
+
+            columns = ", ".join(f"a.`{name}`" for name in _LIST_COLUMNS)
+            sql = (
+                f"SELECT {columns}, c.`call_time` AS `call_time` "
+                "FROM `agent_analysis` a "
+                "LEFT JOIN `call_record` c ON c.`record_id` = a.`record_id` "
+                "WHERE a.`subject_key` = %s"
+            )
+            params: tuple = (key,)
+            if latest_only:
+                sql += latest_condition
+                params = (key, key)
+            sql += " ORDER BY a.`analyzed_at` DESC, a.`id` DESC LIMIT %s OFFSET %s"
+            cur.execute(sql, (*params, size, (page - 1) * size))
+            items = [_decode_json_fields(item) for item in cur.fetchall()]
+    except pymysql.MySQLError as exc:
+        log.warning("查询主体分析记录失败 subject=%s：%s", key, exc)
+        return {"items": [], "total": 0, "page": page, "size": size}
+    finally:
+        conn.close()
+
+    return {"items": items, "total": total, "page": page, "size": size}
+
+
 def _json(value: Any) -> str | None:
     if value is None:
         return None

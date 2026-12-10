@@ -33,13 +33,17 @@ _SUBJECT_COLUMNS = (
 _CONTACT_COLUMNS = (
     "phone",
     "phone_type",
+    "phone_source",
     "contact_name",
     "is_primary",
     "is_blacklist",
     "block_reason",
     "call_times",
-    "ai_intent_level",
     "last_call_at",
+    "last_call_status",
+    "ai_intent_level",
+    "source_channel",
+    "import_batch_no",
 )
 
 
@@ -81,6 +85,8 @@ def _row_to_profile(row: dict, contacts: list[dict]) -> dict:
         "last_call_at": row.get("last_call_at"),
         "best_intent_level": row.get("best_intent_level"),
         "last_intent_level": row.get("last_intent_level"),
+        "created_at": row.get("created_at"),
+        "updated_at": row.get("updated_at"),
         "contacts": contacts,
     }
 
@@ -212,16 +218,60 @@ def get_field_definitions(version: str, agent_visible_only: bool = False) -> lis
 
 
 def _query_subjects(
-    where: str, params: tuple, limit: int, version: str | None
+    where: str, params: tuple, limit: int, version: str | None, offset: int = 0
 ) -> list[dict]:
     sql = f"SELECT * FROM `subject` WHERE {where}"
     values = list(params)
     if version:
         sql += " AND `version` = %s"
         values.append(str(version).strip().upper())
-    sql += " ORDER BY `updated_at` DESC, `id` DESC LIMIT %s"
-    values.append(limit)
+    sql += " ORDER BY `updated_at` DESC, `id` DESC LIMIT %s OFFSET %s"
+    values.extend([limit, max(0, int(offset or 0))])
     return _query(sql, tuple(values))
+
+
+def _count_subjects(where: str, params: tuple, version: str | None) -> int:
+    sql = f"SELECT COUNT(*) AS total FROM `subject` WHERE {where}"
+    values = list(params)
+    if version:
+        sql += " AND `version` = %s"
+        values.append(str(version).strip().upper())
+    rows = _query(sql, tuple(values))
+    return int(rows[0].get("total") or 0) if rows else 0
+
+
+def _match_condition(
+    text: str, version: str | None
+) -> tuple[str, tuple, str] | None:
+    """按 主体名 → 联系人名 → 号码 的优先级返回第一个有结果的匹配条件。"""
+    like = f"%{_escape_like(text)}%"
+
+    name_where = "`subject_name` LIKE %s"
+    if _query_subjects(name_where, (like,), 1, version):
+        return name_where, (like,), "subject_name"
+
+    contact_where = (
+        "`subject_key` IN ("
+        "  SELECT `subject_key` FROM `customer_contact` WHERE `contact_name` LIKE %s"
+        ")"
+    )
+    if _query_subjects(contact_where, (like,), 1, version):
+        return contact_where, (like,), "contact_name"
+
+    phone = normalize_phone(text)
+    if not phone:
+        return None
+    phone_where = (
+        "`subject_key` IN ("
+        "  SELECT `subject_key` FROM `customer_contact` "
+        "  WHERE `phone` = %s "
+        "     OR REPLACE(REPLACE(REPLACE(`phone`, '-', ''), ' ', ''), '　', '') = %s"
+        ")"
+    )
+    params = (text, phone)
+    if _query_subjects(phone_where, params, 1, version):
+        return phone_where, params, "phone"
+    return None
 
 
 def search_subjects(
@@ -231,40 +281,13 @@ def search_subjects(
     if not text:
         raise ValueError("查询关键字不能为空")
     limit = max(1, min(int(limit or 10), 50))
-    like = f"%{_escape_like(text)}%"
 
-    rows = _query_subjects("`subject_name` LIKE %s", (like,), limit, version)
-    match_type = "subject_name"
-
-    if not rows:
-        rows = _query_subjects(
-            "`subject_key` IN ("
-            "  SELECT `subject_key` FROM `customer_contact` WHERE `contact_name` LIKE %s"
-            ")",
-            (like,),
-            limit,
-            version,
-        )
-        match_type = "contact_name"
-
-    if not rows:
-        phone = normalize_phone(text)
-        if phone:
-            rows = _query_subjects(
-                "`subject_key` IN ("
-                "  SELECT `subject_key` FROM `customer_contact` "
-                "  WHERE `phone` = %s "
-                "     OR REPLACE(REPLACE(REPLACE(`phone`, '-', ''), ' ', ''), '　', '') = %s"
-                ")",
-                (text, phone),
-                limit,
-                version,
-            )
-            match_type = "phone"
-
-    if not rows:
+    match = _match_condition(text, version)
+    if not match:
         return []
+    where, params, match_type = match
 
+    rows = _query_subjects(where, params, limit, version)
     contacts = _fetch_contacts([str(row.get("subject_key") or "") for row in rows])
     result = []
     for row in rows:
@@ -273,6 +296,41 @@ def search_subjects(
         profile["match_type"] = match_type
         result.append(profile)
     return result
+
+
+def search_subjects_page(
+    keyword: str = "",
+    page: int = 1,
+    size: int = 20,
+    version: str | None = None,
+) -> dict:
+    """网页列表分页查询；keyword 为空时返回全部主体。"""
+    page = max(1, int(page or 1))
+    size = max(1, min(int(size or 20), 100))
+    text = str(keyword or "").strip()
+
+    match_type = None
+    if text:
+        match = _match_condition(text, version)
+        if not match:
+            return {"items": [], "total": 0, "page": page, "size": size}
+        where, params, match_type = match
+    else:
+        where, params = "1=1", ()
+
+    total = _count_subjects(where, params, version)
+    if total == 0:
+        return {"items": [], "total": 0, "page": page, "size": size}
+
+    rows = _query_subjects(where, params, size, version, offset=(page - 1) * size)
+    contacts = _fetch_contacts([str(row.get("subject_key") or "") for row in rows])
+    items = []
+    for row in rows:
+        key = str(row.get("subject_key") or "")
+        profile = _row_to_profile(row, contacts.get(key, []))
+        profile["match_type"] = match_type
+        items.append(profile)
+    return {"items": items, "total": total, "page": page, "size": size}
 
 
 def create_subject(draft: SubjectDraft) -> Subject:

@@ -1,4 +1,5 @@
 <script setup>
+import { computed } from 'vue'
 import {
   IconBarChart,
   IconBulb,
@@ -10,16 +11,18 @@ import {
   IconRobot,
   IconSafe,
   IconSettings,
+  IconUser,
   IconUserGroup
 } from '@arco-design/web-vue/es/icon'
 import logoUrl from '../assets/logo.png'
 
-defineProps({
+const props = defineProps({
+  module: { type: String, default: 'call-center' },
   modelValue: { type: String, default: 'home' }
 })
 const emit = defineEmits(['update:modelValue'])
 
-const items = [
+const callCenterItems = [
   { key: 'home', label: '首页', icon: IconHome },
   { key: 'call-task', label: '呼叫任务', icon: IconPhone },
   { key: 'seat', label: '建设中~', icon: IconUserGroup },
@@ -31,6 +34,24 @@ const items = [
   { key: 'token-usage', label: 'Token用量', icon: IconSafe },
   { key: 'settings', label: '设置', icon: IconSettings }
 ]
+
+const moduleConfig = {
+  'call-center': { title: 'AI外呼', items: callCenterItems },
+  customer: {
+    title: '客户档案',
+    items: [{ key: 'customer-profile', label: '客户档案', icon: IconUser }]
+  },
+  fields: {
+    title: '字段管理',
+    items: [
+      { key: 'field-manage', label: '字段管理', icon: IconSettings },
+      { key: 'data-import', label: '数据导入', icon: IconFile }
+    ]
+  }
+}
+
+const group = computed(() => moduleConfig[props.module] || moduleConfig['call-center'])
+const items = computed(() => group.value.items)
 </script>
 
 <template>
@@ -42,7 +63,7 @@ const items = [
 
     <div class="menu-group">
       <div class="group-title">
-        <span>AI外呼</span>
+        <span>{{ group.title }}</span>
         <IconDown class="group-arrow" />
       </div>
       <nav class="menu">
@@ -56,6 +77,7 @@ const items = [
           <component :is="item.icon" class="menu-icon" />
           <span>{{ item.label }}</span>
         </a>
+        <div v-if="!items.length" class="menu-empty">建设中~</div>
       </nav>
     </div>
   </aside>
@@ -143,5 +165,11 @@ const items = [
 
 .menu-icon {
   font-size: 16px;
+}
+
+.menu-empty {
+  padding: 10px;
+  color: var(--text-4);
+  font-size: 12px;
 }
 </style>

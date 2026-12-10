@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 
 from app.core import blocklist
+from app.core.phone import normalize_phone
 from app.profiles.base import SubjectDraft, SubjectStats
 from app.profiles.registry import (
     get_adapter,
@@ -84,9 +85,13 @@ def search_subjects(
     return blocklist.annotate_rows(rows)
 
 
-def analyze_context(subject_key: str, version: str | None = None) -> dict:
+def analyze_context(
+    subject_key: str, version: str | None = None, *, agent_visible_only: bool = True
+) -> dict:
     resolved = resolve_version(subject_key, version)
-    context = get_adapter(resolved).analyze_context(subject_key)
+    context = get_adapter(resolved).analyze_context(
+        subject_key, agent_visible_only=agent_visible_only
+    )
     if not context:
         return {}
 
@@ -105,6 +110,55 @@ def analyze_context(subject_key: str, version: str | None = None) -> dict:
             ]
         )
     return context
+
+
+def build_detail(subject_key: str, version: str | None = None) -> dict | None:
+    """网页档案详情：全部已启用字段 + 黑名单原因；不存在返回 None。"""
+    context = analyze_context(subject_key, version, agent_visible_only=False)
+    if not context:
+        return None
+
+    subject = context.get("subject") or {}
+    contacts = context.get("contacts") or []
+    reasons = blocklist.lookup_reasons(
+        [str(subject.get("subject_key") or "")],
+        [str(contact.get("phone") or "") for contact in contacts],
+    )
+
+    subject_reason = reasons["subjects"].get(
+        str(subject.get("subject_key") or "")
+    )
+    if subject_reason:
+        subject["is_blacklist"] = 1
+    subject["block_reason"] = subject_reason
+
+    for contact in contacts:
+        phone_reason = reasons["phones"].get(
+            normalize_phone(str(contact.get("phone") or ""))
+        )
+        if phone_reason:
+            contact["is_blacklist"] = 1
+            contact["phone_block_reason"] = phone_reason
+
+    if reasons.get("error"):
+        subject["blacklist_check_error"] = True
+        subject["blacklist_check_error_message"] = reasons["error"]
+    return context
+
+
+def search_subjects_page(
+    keyword: str = "",
+    page: int = 1,
+    size: int = 20,
+    version: str | None = None,
+) -> dict:
+    """网页列表分页查询，keyword 为空时返回全部主体。"""
+    result = subject_repo.search_subjects_page(
+        keyword=keyword, page=page, size=size, version=version
+    )
+    if result.get("items"):
+        blocklist.annotate_rows(result["items"])
+    return result
 
 
 def refresh_aggregates(

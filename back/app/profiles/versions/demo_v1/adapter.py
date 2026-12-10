@@ -28,8 +28,10 @@ class DemoV1Adapter(SubjectAdapter):
     def import_subjects(self, rows: list[SubjectDraft]) -> dict:
         return subject_repo.import_subjects(rows)
 
-    def analyze_context(self, subject_key: str) -> dict:
-        return profile_context.build(subject_key, self.version)
+    def analyze_context(self, subject_key: str, agent_visible_only: bool = True) -> dict:
+        return profile_context.build(
+            subject_key, self.version, agent_visible_only=agent_visible_only
+        )
 
     def refresh_aggregates(
         self, subject_key: str, stats: SubjectStats | None = None

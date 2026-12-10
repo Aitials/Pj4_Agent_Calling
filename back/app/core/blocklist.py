@@ -234,3 +234,56 @@ def annotate_rows(rows: list[dict]) -> list[dict]:
                 1 if phone in blocked_phones else contact.get("is_blacklist") or 0
             )
     return rows
+
+
+def lookup_reasons(
+    subject_keys: list[str], phones: list[str]
+) -> dict:
+    """批量返回主体级与号码级黑名单原因，仅供展示。
+
+    返回 {"subjects": {subject_key: reason}, "phones": {normalized: reason},
+          "error": None | str}；查询失败时 error 非空，调用方不得当作未命中。
+    """
+    keys = [str(key) for key in dict.fromkeys(subject_keys or []) if key]
+    normalized = {
+        normalize_phone(str(phone))
+        for phone in (phones or [])
+        if normalize_phone(str(phone))
+    }
+    result: dict = {"subjects": {}, "phones": {}, "error": None}
+    if not keys and not normalized:
+        return result
+
+    conn = None
+    try:
+        conn = connect()
+        with conn.cursor() as cur:
+            if keys:
+                placeholders = ",".join(["%s"] * len(keys))
+                cur.execute(
+                    f"SELECT `subject_key`, `reason` FROM `subject_blocklist` "
+                    f"WHERE `is_active` = 1 AND `subject_key` IN ({placeholders})",
+                    tuple(keys),
+                )
+                for row in cur.fetchall():
+                    result["subjects"][str(row["subject_key"])] = (
+                        str(row.get("reason")) if row.get("reason") else "主体黑名单"
+                    )
+            if normalized:
+                placeholders = ",".join(["%s"] * len(normalized))
+                cur.execute(
+                    f"SELECT `phone_normalized`, `reason` FROM `phone_blocklist` "
+                    f"WHERE `is_active` = 1 AND `phone_normalized` IN ({placeholders})",
+                    tuple(normalized),
+                )
+                for row in cur.fetchall():
+                    result["phones"][str(row["phone_normalized"])] = (
+                        str(row.get("reason")) if row.get("reason") else "号码黑名单"
+                    )
+    except pymysql.MySQLError as exc:
+        log.exception("批量查询黑名单原因失败")
+        result["error"] = str(exc)
+    finally:
+        if conn is not None:
+            conn.close()
+    return result

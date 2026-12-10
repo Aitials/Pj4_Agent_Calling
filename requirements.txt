@@ -37,6 +37,7 @@ pydantic>=2.14.0
 # ===== 一知回调接收（FastAPI 独立进程）=====
 fastapi>=0.163.0
 uvicorn>=0.54.0
+python-multipart>=0.0.20
 defusedxml>=0.7.1
 pycryptodome>=4.4.0
 

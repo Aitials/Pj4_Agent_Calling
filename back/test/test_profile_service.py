@@ -124,6 +124,53 @@ class ProfileServiceTest(unittest.TestCase):
             rows = profile_service.search_subjects("公共档案")
         self.assertEqual(rows[0]["version"], "DEMO_V1")
 
+    def test_build_detail_requests_all_fields_and_reasons(self) -> None:
+        context = {
+            "subject": {
+                "subject_key": SUBJECT_KEY,
+                "subject_name": "公共档案测试主体",
+                "is_blacklist": 0,
+            },
+            "profile_attributes": [],
+            "contacts": [{"phone": "13800000001", "is_blacklist": 0}],
+            "call_statistics": {},
+        }
+        reasons = {
+            "subjects": {SUBJECT_KEY: "多次拒绝"},
+            "phones": {"13800000001": "空号"},
+            "error": None,
+        }
+        with mock.patch.object(
+            profile_service, "analyze_context", return_value=context
+        ) as analyze, mock.patch.object(
+            profile_service.blocklist, "lookup_reasons", return_value=reasons
+        ):
+            detail = profile_service.build_detail(SUBJECT_KEY)
+
+        analyze.assert_called_once_with(SUBJECT_KEY, None, agent_visible_only=False)
+        self.assertEqual(detail["subject"]["block_reason"], "多次拒绝")
+        self.assertEqual(detail["subject"]["is_blacklist"], 1)
+        self.assertEqual(detail["contacts"][0]["phone_block_reason"], "空号")
+        self.assertEqual(detail["contacts"][0]["is_blacklist"], 1)
+
+    def test_search_subjects_page_annotates_rows(self) -> None:
+        payload = {
+            "items": [{"subject_key": SUBJECT_KEY}],
+            "total": 1,
+            "page": 1,
+            "size": 20,
+        }
+        with mock.patch.object(
+            profile_service.subject_repo,
+            "search_subjects_page",
+            return_value=payload,
+        ), mock.patch.object(
+            profile_service.blocklist, "annotate_rows", side_effect=lambda rows: rows
+        ) as annotate:
+            result = profile_service.search_subjects_page(keyword="")
+        annotate.assert_called_once()
+        self.assertEqual(result["total"], 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

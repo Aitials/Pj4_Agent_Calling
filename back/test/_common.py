@@ -36,6 +36,7 @@ REQUIRED_TABLES = (
     "dispatch_notice",
     "feishu_user",
     "import_batch",
+    "import_mapping",
     "intent_level_rule",
     "job_subject_map",
     "lead_brief",

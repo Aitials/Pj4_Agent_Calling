@@ -32,7 +32,7 @@ class NoProfileAdapter(SubjectAdapter):
     def import_subjects(self, rows: list[SubjectDraft]) -> dict:
         raise ValueError("纯公共 Core 未接入档案版本，不能导入主体档案")
 
-    def analyze_context(self, subject_key: str) -> dict:
+    def analyze_context(self, subject_key: str, agent_visible_only: bool = True) -> dict:
         return {}
 
     def refresh_aggregates(
