@@ -9,7 +9,7 @@ import {
   IconSettings
 } from '@arco-design/web-vue/es/icon'
 
-const menus = ['呼叫中心']
+const menus = ['呼叫中心','客户档案']
 </script>
 
 <template>

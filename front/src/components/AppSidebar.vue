@@ -23,13 +23,13 @@ const items = [
   { key: 'home', label: '首页', icon: IconHome },
   { key: 'call-task', label: '呼叫任务', icon: IconPhone },
   { key: 'seat', label: '建设中~', icon: IconUserGroup },
-  { key: 'history', label: '建设中~', icon: IconHistory },
+  { key: 'history', label: '联系历史', icon: IconHistory },
   { key: 'call-stats', label: '通话统计', icon: IconBarChart },
-  { key: 'opportunity', label: '建设中~', icon: IconBulb },
+  { key: 'opportunity', label: '商机分析', icon: IconBulb },
   { key: 'billing', label: '计费汇总', icon: IconFile },
   { key: 'robot', label: '建设中~', icon: IconRobot },
   { key: 'token-usage', label: 'Token用量', icon: IconSafe },
-  { key: 'settings', label: '建设中~', icon: IconSettings }
+  { key: 'settings', label: '设置', icon: IconSettings }
 ]
 </script>
 
