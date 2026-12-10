@@ -197,25 +197,83 @@ def _call_detail_text(record: dict) -> str:
     )
 
 
+_PHONE_TYPE_LABELS = {"MOBILE": "手机", "LANDLINE": "固话"}
+
+
 def _profile_text(profile: dict) -> str:
+    """把 analyze_context() 的嵌套结果或 get_profile() 的扁平结果格式化为文本。"""
+    subject = (
+        profile.get("subject")
+        if isinstance(profile.get("subject"), dict)
+        else profile
+    )
+    attributes = profile.get("profile_attributes") or []
+    contacts = profile.get("contacts") or subject.get("contacts") or []
+    stats = profile.get("call_statistics") or {}
+
     lines = [
-        f"主体名称: {profile.get('subject_name') or '-'}",
-        f"档案版本: {profile.get('version') or '-'}",
-        f"累计外呼: {profile.get('call_times') or 0} 次",
-        f"历史最高意向: {INTENT_LABELS.get(profile.get('best_intent_level'), profile.get('best_intent_level') or '-')}",
-        f"最近意向: {INTENT_LABELS.get(profile.get('last_intent_level'), profile.get('last_intent_level') or '-')}",
-        f"备注: {profile.get('note') or '-'}",
-        "关联号码:",
+        "【客户基本信息】",
+        f"主体名称：{subject.get('subject_name') or '-'}",
+        f"档案版本：{subject.get('version') or '-'}",
+        f"备注：{subject.get('note') or '-'}",
     ]
-    contacts = profile.get("contacts") or []
-    if not contacts:
+    if subject.get("is_blacklist"):
+        lines.append("主体黑名单：是")
+
+    lines.extend(["", "【扩展档案】"])
+    rendered = False
+    for attribute in attributes:
+        if not isinstance(attribute, dict):
+            continue
+        value = attribute.get("value")
+        if value is None or (isinstance(value, str) and not value.strip()):
+            continue
+        name = str(attribute.get("name") or attribute.get("key") or "").strip() or "-"
+        data_type = str(attribute.get("type") or "STRING").strip().upper()
+        description = str(attribute.get("description") or "").strip() or "-"
+        lines.append(f"{name}：{value}")
+        lines.append(f"字段说明：{description}（类型：{data_type}）")
+        lines.append("")
+        rendered = True
+    if not rendered:
+        lines.append("（无）")
+    elif lines[-1] == "":
+        lines.pop()
+
+    lines.extend(["", "【联系方式】"])
+    if contacts:
+        for index, contact in enumerate(contacts[:10], start=1):
+            phone_type = _PHONE_TYPE_LABELS.get(
+                str(contact.get("phone_type") or "").upper(),
+                str(contact.get("phone_type") or ""),
+            )
+            parts = [f"{index}. {contact.get('phone') or '-'}"]
+            if phone_type:
+                parts.append(phone_type)
+            if contact.get("is_primary"):
+                parts.append("主号码")
+            if contact.get("is_blacklist"):
+                parts.append("黑名单")
+            if contact.get("contact_name"):
+                parts.append(f"联系人：{contact['contact_name']}")
+            lines.append("  " + "  ".join(parts))
+    else:
         lines.append("  （无）")
-    for index, contact in enumerate(contacts[:10], start=1):
-        lines.append(
-            f"  {index}. {contact.get('phone')} "
-            f"{'主号码' if contact.get('is_primary') else ''} "
-            f"{'黑名单' if contact.get('is_blacklist') else ''}".strip()
-        )
+
+    call_times = stats.get("call_times")
+    if call_times is None:
+        call_times = subject.get("call_times") or 0
+    best_level = stats.get("best_intent_level") or subject.get("best_intent_level")
+    last_level = stats.get("last_intent_level") or subject.get("last_intent_level")
+    lines.extend(
+        [
+            "",
+            "【通话统计】",
+            f"累计外呼：{int(call_times or 0)} 次",
+            f"历史最高意向：{INTENT_LABELS.get(best_level, best_level or '-')}",
+            f"最近意向：{INTENT_LABELS.get(last_level, last_level or '-')}",
+        ]
+    )
     return "\n".join(lines)
 
 
@@ -256,18 +314,22 @@ def build_customer_agent(record: dict):
 
     @tool(parse_docstring=True)
     def get_subject_profile() -> str:
-        """查询本通通话所属主体的档案与全部联系电话（无需参数，只读）。
+        """查询本通通话所属主体的档案、动态档案字段与全部联系电话（无需参数，只读）。
 
-        何时使用：需要主体名称、类型、备注或联系电话来支撑话术。
+        何时使用：需要主体名称、档案版本、扩展档案字段或联系电话来支撑话术。
         不要使用：本通未关联主体业务键时无法查询，工具会直接说明。
         副作用：无。
         """
         if not subject_key:
             return "本通通话未关联主体业务键，无主体档案可查。"
-        profile = profile_service.get_profile(subject_key)
-        if not profile:
+        try:
+            context = profile_service.analyze_context(subject_key)
+        except Exception:  # noqa: BLE001
+            log.exception("查询主体档案失败 subject=%s", subject_key)
+            return "查询主体档案失败，请稍后重试。"
+        if not context:
             return f"未找到主体业务键为 {subject_key} 的主体档案。"
-        return _profile_text(profile)
+        return _profile_text(context)
 
     @tool(parse_docstring=True)
     def get_call_history(limit: int = 5) -> str:
