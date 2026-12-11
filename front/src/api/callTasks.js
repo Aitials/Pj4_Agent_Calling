@@ -64,6 +64,38 @@ export function pauseCallTask(taskId) {
   }).then((res) => parseResponse(res, '任务暂停失败'))
 }
 
+export const callTaskImportTemplateUrl = '/api/call-task-imports/template'
+
+export function uploadCallTaskList(taskId, file) {
+  const form = new FormData()
+  form.append('file', file)
+  return fetch(`/api/call-task-imports/${taskId}`, {
+    method: 'POST',
+    headers: { Accept: 'application/json' },
+    body: form
+  }).then((res) => parseResponse(res, '名单上传失败'))
+}
+
+export function fetchCallTaskImport(token) {
+  return fetch(`/api/call-task-imports/${token}`, {
+    headers: { Accept: 'application/json' }
+  }).then((res) => parseResponse(res, '名单导入进度加载失败'))
+}
+
+export function confirmCallTaskImport(token) {
+  return fetch(`/api/call-task-imports/${token}/confirm`, {
+    method: 'POST',
+    headers: { Accept: 'application/json' }
+  }).then((res) => parseResponse(res, '名单提交失败'))
+}
+
+export function cancelCallTaskImport(token) {
+  return fetch(`/api/call-task-imports/${token}/cancel`, {
+    method: 'POST',
+    headers: { Accept: 'application/json' }
+  }).then((res) => parseResponse(res, '取消失败'))
+}
+
 function tabFetcher(path, fallback) {
   return (taskId, params = {}) => {
     const query = new URLSearchParams()

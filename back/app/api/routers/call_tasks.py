@@ -27,6 +27,15 @@ class TaskPayload(BaseModel):
     mode: str = "MANUAL"
     priority: int = 100
     description: str = ""
+    # 新建任务高级选项（官方旧版 job/create）
+    start_time: str = ""
+    is_prior: bool = False
+    cs_staff_group_id: int = 0
+    sms_template_id: int = 0
+    redial_times: int = 0
+    redial_interval: int = 0
+    redial_condition: list[str] = []
+    customer_white_group_ids: list[int] = []
 
 
 def _http_error(exc: Exception) -> HTTPException:

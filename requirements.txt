@@ -43,3 +43,5 @@ pycryptodome>=4.4.0
 
 # ===== 企查查名单导入（Excel）=====
 openpyxl>=3.1.0
+# .xls 旧格式读取（任务名单导入）
+xlrd>=2.0.1

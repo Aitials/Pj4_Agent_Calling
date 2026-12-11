@@ -1,20 +1,25 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { Message } from '@arco-design/web-vue'
 import EChart from '../components/EChart.vue'
 import EmptyBlock from '../components/EmptyBlock.vue'
 import CallTaskForm from '../components/CallTaskForm.vue'
 import {
+  callTaskImportTemplateUrl,
+  cancelCallTaskImport,
+  confirmCallTaskImport,
   fetchCallTask,
   fetchCallTaskCalled,
   fetchCallTaskFiltered,
+  fetchCallTaskImport,
   fetchCallTaskLogs,
   fetchCallTaskOptions,
   fetchCallTaskSms,
   fetchCallTaskUncalled,
   fetchCallTasks,
   pauseCallTask,
-  startCallTask
+  startCallTask,
+  uploadCallTaskList
 } from '../api/callTasks'
 
 const tasks = ref([])
@@ -38,6 +43,16 @@ const formMode = ref('create')
 const editingTask = ref(null)
 const options = ref({ dialog_bots: [], lines: [], days: [] })
 
+const importVisible = ref(false)
+const importUploading = ref(false)
+const importLoading = ref(false)
+const importToken = ref('')
+const importState = ref(null)
+const importFileInput = ref(null)
+const importTaskId = ref(null)
+let importPollTimer = null
+let importRefreshed = false
+
 const now = new Date()
 const todayText = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 
@@ -49,6 +64,49 @@ const compactStatusOptions = [
   { value: 'COMPLETED', label: '已完成' },
   { value: 'TERMINATE', label: '已终止' }
 ]
+
+const IMPORT_ENDED_STATUSES = ['COMPLETED', 'TERMINATE', 'ARCHIVED', 'EXPIRED']
+const IMPORT_STATUS_META = {
+  PARSING: { label: '解析中', color: 'arcoblue' },
+  WAITING_CONFIRM: { label: '待确认', color: 'orange' },
+  SUBMITTING: { label: '提交中', color: 'arcoblue' },
+  DONE: { label: '已完成', color: 'green' },
+  FAILED: { label: '失败', color: 'red' }
+}
+
+const canImport = computed(
+  () => !!detail.value && !IMPORT_ENDED_STATUSES.includes(detail.value.status)
+)
+
+const importPercent = computed(() => {
+  const state = importState.value
+  if (!state) return 0
+  if (state.status === 'DONE') return 1
+  if (state.status === 'SUBMITTING') {
+    const total = Number(state.batches_total || 0)
+    return total ? Math.min(1, Number(state.batches_done || 0) / total) : 0
+  }
+  if (state.status === 'PARSING') {
+    const total = Number(state.progress?.total || 0)
+    if (!total) return 0
+    return Math.min(1, Number(state.progress?.processed || 0) / total)
+  }
+  return 0
+})
+
+const importStatItems = computed(() => {
+  const counts = importState.value?.counts || {}
+  return [
+    { label: '总行数', value: counts.total_rows || 0 },
+    { label: '匹配成功', value: counts.matched || 0 },
+    { label: '已提交一知', value: counts.submitted || 0 },
+    { label: '未入库', value: counts.unmatched || 0 },
+    { label: '号码无效', value: counts.invalid || 0 },
+    { label: '文件内重复', value: counts.duplicate || 0 },
+    { label: '黑名单命中', value: counts.blocked || 0 },
+    { label: '多档案待定', value: counts.multi || 0 }
+  ]
+})
 
 const DIAL_COLORS = ['#165DFF', '#00B42A', '#FF7D00', '#F53F3F', '#722ED1', '#14C9C9', '#FFC72E', '#86909C']
 
@@ -405,6 +463,12 @@ function openEdit() {
   formVisible.value = true
 }
 
+function openCreate() {
+  editingTask.value = null
+  formMode.value = 'create'
+  formVisible.value = true
+}
+
 async function afterAction() {
   await refreshDetail()
   await loadTasks({ refresh: true, keepSelection: true })
@@ -441,9 +505,149 @@ async function doPause() {
   }
 }
 
-async function onSaved() {
+async function onSaved(result) {
+  if (result?.created) {
+    listPage.value = 1
+    keyword.value = ''
+    statusFilter.value = 'ALL'
+    await loadTasks({ refresh: true, keepSelection: !!result.id })
+    if (result.id) await selectTask(result.id)
+    return
+  }
   await afterAction()
 }
+
+function importStatusMeta(status) {
+  return IMPORT_STATUS_META[status] || { label: status || '-', color: 'gray' }
+}
+
+function resetImport() {
+  stopImportPolling()
+  importToken.value = ''
+  importState.value = null
+  importTaskId.value = null
+  importUploading.value = false
+  importLoading.value = false
+  importRefreshed = false
+}
+
+function openImport() {
+  if (!detail.value) return
+  const active =
+    importState.value &&
+    ['PARSING', 'SUBMITTING', 'WAITING_CONFIRM'].includes(importState.value.status) &&
+    importTaskId.value === detail.value.id
+  if (!active) resetImport()
+  importVisible.value = true
+  if (active) startImportPolling()
+}
+
+function triggerImportFile() {
+  importFileInput.value?.click()
+}
+
+function downloadImportTemplate() {
+  window.open(callTaskImportTemplateUrl, '_blank', 'noopener')
+}
+
+async function onImportFilePicked(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file || !detail.value) return
+  const suffix = file.name.split('.').pop()?.toLowerCase()
+  if (!['xlsx', 'xls'].includes(suffix || '')) {
+    Message.warning('仅支持 .xlsx / .xls 文件')
+    return
+  }
+  if (file.size > 50 * 1024 * 1024) {
+    Message.warning('文件不能超过 50MB')
+    return
+  }
+  importUploading.value = true
+  try {
+    const data = await uploadCallTaskList(detail.value.id, file)
+    importToken.value = data.token
+    importState.value = data
+    importTaskId.value = detail.value.id
+    importRefreshed = false
+    startImportPolling()
+  } catch (err) {
+    Message.error(err.message || '名单上传失败')
+  } finally {
+    importUploading.value = false
+  }
+}
+
+function stopImportPolling() {
+  if (!importPollTimer) return
+  clearInterval(importPollTimer)
+  importPollTimer = null
+}
+
+let importRefreshing = false
+
+async function refreshImportState() {
+  if (!importToken.value || importRefreshing) return
+  importRefreshing = true
+  try {
+    const data = await fetchCallTaskImport(importToken.value)
+    importState.value = data
+    if (['DONE', 'FAILED', 'WAITING_CONFIRM'].includes(data.status)) {
+      stopImportPolling()
+      if (data.status === 'DONE' && !importRefreshed) {
+        importRefreshed = true
+        await afterAction()
+      }
+    }
+  } catch (err) {
+    stopImportPolling()
+    Message.error(err.message || '名单导入进度加载失败')
+  } finally {
+    importRefreshing = false
+  }
+}
+
+function startImportPolling() {
+  stopImportPolling()
+  importPollTimer = setInterval(refreshImportState, 1500)
+  refreshImportState()
+}
+
+async function doConfirmImport() {
+  if (!importToken.value) return
+  importLoading.value = true
+  try {
+    importState.value = await confirmCallTaskImport(importToken.value)
+    startImportPolling()
+  } catch (err) {
+    Message.error(err.message || '名单提交失败')
+  } finally {
+    importLoading.value = false
+  }
+}
+
+async function doCancelImport() {
+  if (!importToken.value) return
+  importLoading.value = true
+  try {
+    importState.value = await cancelCallTaskImport(importToken.value)
+    stopImportPolling()
+  } catch (err) {
+    Message.error(err.message || '取消导入失败')
+  } finally {
+    importLoading.value = false
+  }
+}
+
+async function closeImport() {
+  if (importState.value?.status === 'WAITING_CONFIRM') {
+    await doCancelImport()
+  }
+  stopImportPolling()
+  importVisible.value = false
+}
+
+onBeforeUnmount(stopImportPolling)
 
 onMounted(() => {
   loadOptions()
@@ -459,6 +663,10 @@ onMounted(() => {
           <span>任务列表</span>
           <span class="muted">{{ total }}</span>
         </div>
+
+        <a-button type="primary" long class="create-task-btn" @click="openCreate">
+          新建任务
+        </a-button>
 
         <div class="list-filters">
           <a-input-search
@@ -547,6 +755,7 @@ onMounted(() => {
               </div>
             </div>
             <div class="head-actions">
+              <a-button v-if="canImport" size="small" @click="openImport">上传名单</a-button>
               <a-button size="small" @click="openEdit">编辑任务</a-button>
               <a-popconfirm
                 v-if="detail.can_start"
@@ -708,6 +917,171 @@ onMounted(() => {
       :options="options"
       @saved="onSaved"
     />
+
+    <a-modal
+      v-model:visible="importVisible"
+      title="上传名单"
+      :width="680"
+      :mask-closable="false"
+      :footer="false"
+      @cancel="closeImport"
+    >
+      <template v-if="!importState">
+        <a-alert type="info" class="import-alert">
+          <template #title>模板要求</template>
+          Sheet 名固定「导入模板」，A 列「联系电话」，B 列「客户名」；支持
+          .xlsx / .xls，最大 50MB、50 万行。名单中的号码必须已在客户档案入库，
+          未入库的号码会自动跳过。
+        </a-alert>
+        <div class="import-upload-box">
+          <div>
+            <b>客户名单 Excel</b>
+            <p class="muted">上传后会在后台解析并匹配本地客户档案。</p>
+          </div>
+          <div class="import-upload-actions">
+            <a-button size="small" @click="downloadImportTemplate">下载模板</a-button>
+            <a-button
+              type="primary"
+              size="small"
+              :loading="importUploading"
+              @click="triggerImportFile"
+            >
+              选择文件并上传
+            </a-button>
+            <input
+              ref="importFileInput"
+              type="file"
+              accept=".xlsx,.xls"
+              class="file-input"
+              @change="onImportFilePicked"
+            />
+          </div>
+        </div>
+      </template>
+
+      <template v-else>
+        <div class="import-head">
+          <div class="import-head-main">
+            <b>{{ importState.file_name }}</b>
+            <span class="muted">
+              任务：{{ importState.task_name || detail?.name }} · {{ importState.phase }}
+            </span>
+          </div>
+          <a-tag :color="importStatusMeta(importState.status).color" size="small">
+            {{ importStatusMeta(importState.status).label }}
+          </a-tag>
+        </div>
+
+        <a-alert
+          v-if="importState.status === 'FAILED'"
+          type="error"
+          class="import-alert"
+        >
+          {{ importState.error || importState.message }}
+        </a-alert>
+        <a-alert
+          v-else-if="importState.status === 'WAITING_CONFIRM'"
+          type="warning"
+          class="import-alert"
+        >
+          <template #title>提交前请确认</template>
+          <div v-for="item in importState.warnings" :key="item">{{ item }}</div>
+        </a-alert>
+        <a-alert
+          v-else-if="importState.status === 'DONE'"
+          type="success"
+          class="import-alert"
+        >
+          {{ importState.message }}
+        </a-alert>
+
+        <a-progress
+          v-if="['PARSING', 'SUBMITTING'].includes(importState.status)"
+          :percent="importPercent"
+          :show-text="false"
+          class="import-progress"
+        />
+        <div v-if="importState.status === 'PARSING'" class="muted import-progress-text">
+          已解析 {{ importState.progress?.processed || 0 }} 行
+        </div>
+
+        <div class="import-stats">
+          <div v-for="item in importStatItems" :key="item.label" class="import-stat">
+            <span>{{ item.label }}</span>
+            <b>{{ item.value }}</b>
+          </div>
+        </div>
+
+        <div v-if="importState.samples?.unmatched?.length" class="import-samples">
+          <div class="samples-title">未入库示例（该客户信息还未入库，已跳过）</div>
+          <div
+            v-for="item in importState.samples.unmatched"
+            :key="`unmatched-${item.row}`"
+            class="sample-line"
+          >
+            第 {{ item.row }} 行 · {{ item.phone }}
+          </div>
+        </div>
+
+        <div v-if="importState.samples?.multi?.length" class="import-samples">
+          <div class="samples-title">一个号码命中多个档案，姓名无法区分，已跳过</div>
+          <div
+            v-for="item in importState.samples.multi"
+            :key="`multi-${item.row}`"
+            class="sample-line"
+          >
+            第 {{ item.row }} 行 · {{ item.phone }} · 命中 {{ item.subjects }} 个档案
+          </div>
+        </div>
+
+        <div v-if="importState.samples?.blocked?.length" class="import-samples">
+          <div class="samples-title">命中黑名单/禁拨，已跳过</div>
+          <div
+            v-for="item in importState.samples.blocked"
+            :key="`blocked-${item.row}`"
+            class="sample-line"
+          >
+            第 {{ item.row }} 行 · {{ item.phone }} · {{ item.reason }}
+          </div>
+        </div>
+
+        <div v-if="importState.samples?.invalid?.length" class="import-samples">
+          <div class="samples-title">号码格式不正确，已跳过</div>
+          <div
+            v-for="item in importState.samples.invalid"
+            :key="`invalid-${item.row}`"
+            class="sample-line"
+          >
+            第 {{ item.row }} 行 · {{ item.phone || '（空）' }} · {{ item.reason }}
+          </div>
+        </div>
+
+        <div v-if="importState.batch_ids?.length" class="import-batches">
+          <span class="muted">批次号：</span>
+          <span v-for="id in importState.batch_ids" :key="id" class="batch-id">{{ id }}</span>
+        </div>
+
+        <div class="import-foot">
+          <template v-if="importState.status === 'WAITING_CONFIRM'">
+            <a-button @click="doCancelImport">取消</a-button>
+            <a-button type="primary" :loading="importLoading" @click="doConfirmImport">
+              仍然提交
+            </a-button>
+          </template>
+          <template v-else-if="importState.status === 'FAILED'">
+            <a-button type="primary" @click="resetImport">重新上传</a-button>
+            <a-button @click="closeImport">关闭</a-button>
+          </template>
+          <template v-else-if="importState.status === 'DONE'">
+            <a-button type="primary" @click="closeImport">关闭</a-button>
+          </template>
+          <template v-else>
+            <span class="muted import-hint">关闭窗口不会中断导入，可稍后重新打开查看进度。</span>
+            <a-button @click="closeImport">关闭窗口</a-button>
+          </template>
+        </div>
+      </template>
+    </a-modal>
   </div>
 </template>
 
@@ -748,6 +1122,10 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.create-task-btn {
+  margin: 2px 0 0;
 }
 
 .list-alert {
@@ -1045,6 +1423,142 @@ onMounted(() => {
   display: flex;
   justify-content: flex-end;
   padding-top: 12px;
+}
+
+.file-input {
+  display: none;
+}
+
+.import-alert {
+  margin-bottom: 12px;
+}
+
+.import-upload-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px;
+  border: 1px dashed var(--border);
+  border-radius: 4px;
+  background: var(--bg-2, #f7f8fa);
+}
+
+.import-upload-box p {
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+
+.import-upload-actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.import-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.import-head-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.import-head-main b {
+  font-size: 14px;
+  word-break: break-all;
+}
+
+.import-head-main .muted {
+  font-size: 12px;
+}
+
+.import-progress {
+  margin-bottom: 14px;
+}
+
+.import-progress-text {
+  margin: -6px 0 12px;
+  font-size: 12px;
+}
+
+.import-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.import-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: var(--bg-2, #f7f8fa);
+  font-size: 12px;
+}
+
+.import-stat span {
+  color: var(--text-3);
+}
+
+.import-stat b {
+  font-size: 18px;
+  color: var(--text-1);
+}
+
+.import-samples {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: var(--bg-2, #f7f8fa);
+  font-size: 12px;
+}
+
+.samples-title {
+  margin-bottom: 6px;
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.sample-line {
+  color: var(--text-3);
+  line-height: 20px;
+}
+
+.import-batches {
+  margin-top: 12px;
+  font-size: 12px;
+  line-height: 20px;
+  word-break: break-all;
+}
+
+.batch-id {
+  display: inline-block;
+  margin: 0 8px 4px 0;
+  padding: 0 6px;
+  border-radius: 3px;
+  background: var(--bg-2, #f7f8fa);
+  color: var(--text-2);
+}
+
+.import-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.import-hint {
+  margin-right: auto;
+  font-size: 12px;
 }
 
 @media (max-width: 1100px) {

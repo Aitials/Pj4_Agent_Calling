@@ -19,6 +19,7 @@ import sys
 import unittest
 
 from test import (
+    test_aicc_list_import,
     test_api_subjects,
     test_architecture,
     test_blacklist_guard,
@@ -66,6 +67,10 @@ SUITES: dict[str, list[type[unittest.TestCase]]] = {
         test_import_service.ConvertTest,
         test_import_service.EvaluateTest,
         test_import_service.ExecuteTest,
+        test_aicc_list_import.PhoneNormalizeTest,
+        test_aicc_list_import.TemplateTest,
+        test_aicc_list_import.SubjectResolveTest,
+        test_aicc_list_import.BlockReasonTest,
         test_call_history_api.CallHistoryApiTest,
     ],
     "db": [

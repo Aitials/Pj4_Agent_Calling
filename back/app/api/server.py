@@ -21,6 +21,7 @@ from app.api.routers import (
     billing,
     call_history,
     call_stats,
+    call_task_imports,
     call_tasks,
     dashboard,
     imports,
@@ -32,7 +33,7 @@ from app.api.routers import (
     token_usage,
 )
 from app.core.config import get_env
-from app.services import excel_import
+from app.services import aicc_list_import, excel_import
 
 log = logging.getLogger("admin_api")
 
@@ -43,6 +44,10 @@ async def lifespan(_app: FastAPI):
         excel_import.cleanup()
     except Exception:  # noqa: BLE001
         log.exception("导入模块启动清理失败")
+    try:
+        aicc_list_import.cleanup()
+    except Exception:  # noqa: BLE001
+        log.exception("任务名单导入模块启动清理失败")
     yield
 
 
@@ -75,6 +80,7 @@ app.include_router(token_balance.router)
 app.include_router(token_usage.router)
 app.include_router(model_config.router)
 app.include_router(call_tasks.router)
+app.include_router(call_task_imports.router)
 app.include_router(call_stats.router)
 app.include_router(subjects.router)
 app.include_router(profile_field.router)

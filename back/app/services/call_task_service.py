@@ -48,6 +48,19 @@ NON_ARCHIVED_STATUS_SET = (
 DAYS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"]
 MODES = ("MANUAL", "AUTO")
 
+# 官方旧版创建任务接口支持的重拨条件（与现有飞书创建流程保持一致）
+REDIAL_CONDITION_LABELS = {
+    "CALL_LOSS": "呼损客户",
+    "NO_ANSWER": "无应答",
+    "BUSY": "忙线中",
+    "REFUSED": "拒接",
+    "POWER_OFF": "关机",
+    "OUT_OF_SERVICE": "停机",
+    "CAN_NOT_CONNECT": "无法接通",
+    "FROM_PHONE_ERROR": "主叫欠费",
+    "SYSTEM_ERROR": "外呼失败",
+}
+
 ORDER_TYPES = {
     "CREATE_TIME": "按创建时间排序",
     "LAST_EDIT_TIME": "按最近更新排序",
@@ -88,6 +101,19 @@ def normalize_time(raw: str, label: str) -> str:
         except ValueError:
             continue
     raise ValueError(f"{label}格式不正确（{text}），请用 HH:MM:SS")
+
+
+def normalize_start_time(raw: str) -> str:
+    """AUTO 任务的自动开始日期，统一成 YYYY-MM-DD HH:MM:SS。"""
+    text = (raw or "").strip()
+    if not text:
+        raise ValueError("自动开始日期不能为空")
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(text, fmt).strftime("%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+    raise ValueError("自动开始日期格式不正确，请用 YYYY-MM-DD HH:MM:SS")
 
 
 def normalize_days(raw: list[str] | str) -> list[str]:
@@ -797,6 +823,7 @@ def options() -> dict:
                     "enabled": row.get("enabledStatus") == 1,
                     "support_out": bool(row.get("supportCallOut")),
                     "stopped": bool(row.get("stopStatus")),
+                    "concurrency_limit": _int(row.get("concurrenceLimit")),
                 }
             )
     return {
@@ -810,6 +837,13 @@ def options() -> dict:
         "modes": [
             {"value": "MANUAL", "label": "手动启动"},
             {"value": "AUTO", "label": "自动启动"},
+        ],
+        "staff_groups": aicc_options.staff_groups(),
+        "sms_templates": aicc_options.sms_templates(),
+        "white_groups": aicc_options.white_groups(),
+        "redial_conditions": [
+            {"value": key, "label": label}
+            for key, label in REDIAL_CONDITION_LABELS.items()
         ],
     }
 
@@ -868,46 +902,168 @@ def _prepare_payload(payload: dict) -> dict:
     }
 
 
+def _prepare_create_payload(payload: dict) -> dict:
+    """创建任务走官方开放接口前的完整校验（与网页表单字段对应）。"""
+    name = (payload.get("name") or "").strip()
+    if not name:
+        raise ValueError("任务名称不能为空")
+    if len(name) > 50:
+        raise ValueError("任务名称不能超过 50 个字符")
+
+    dialog_flow_id = _int(payload.get("dialog_flow_id"))
+    bots = {
+        int(bot.get("id") or 0)
+        for bot in aicc_options.dialog_bot_allowlist()
+        if int(bot.get("id") or 0) > 0
+    }
+    if not bots:
+        raise ValueError("未配置话术 BOT 白名单（AICC_DIALOG_BOTS），请联系管理员")
+    if dialog_flow_id not in bots:
+        raise ValueError("话术 BOT 不在允许列表中，请重新选择")
+
+    ids = [_int(item) for item in (payload.get("phone_number_ids") or [])]
+    ids = [item for item in ids if item > 0]
+    if not ids:
+        raise ValueError("请选择主叫线路")
+
+    concurrency = _int(payload.get("concurrency_quota"))
+    if concurrency < 1:
+        raise ValueError("并发数必须大于等于 1")
+    robots = _int(payload.get("robot_count"))
+    if robots < 1:
+        raise ValueError("BOT 数量必须大于等于 1")
+
+    start_time = normalize_time(payload.get("daily_start_time") or "", "每日开始时间")
+    end_time = normalize_time(payload.get("daily_end_time") or "", "每日结束时间")
+    if start_time >= end_time:
+        raise ValueError("每日开始时间必须早于结束时间")
+
+    days = normalize_days(payload.get("days_of_week") or [])
+    mode = (payload.get("mode") or "MANUAL").strip().upper()
+    if mode not in MODES:
+        raise ValueError("启动方式只能是 MANUAL 或 AUTO")
+    auto_start_time = normalize_start_time(payload.get("start_time") or "") if mode == "AUTO" else ""
+
+    lines_by_type = load_active_lines()
+    phone_type = line_type_of(ids, lines_by_type)
+    _usable, limit = check_lines(ids, phone_type, lines_by_type)
+    if limit and concurrency > limit:
+        raise ValueError(f"并发数 {concurrency} 超过线路并发上限 {limit}")
+
+    description = str(payload.get("description") or "").strip()
+    if len(description) > 500:
+        raise ValueError("任务描述不能超过 500 个字符")
+
+    redial_times = _int(payload.get("redial_times") or 0)
+    redial_interval = _int(payload.get("redial_interval") or 0)
+    if redial_times < 0 or redial_interval < 0:
+        raise ValueError("重拨次数与重拨间隔不能为负数")
+    if redial_times > 10:
+        raise ValueError("重拨次数取值范围为 1-10")
+    if redial_interval > 10000:
+        raise ValueError("重拨间隔最大 10000 分钟")
+    if bool(redial_times) != bool(redial_interval):
+        raise ValueError("重拨次数与重拨间隔必须同时填写")
+
+    conditions = [
+        str(item).strip().upper()
+        for item in (payload.get("redial_condition") or [])
+        if str(item).strip()
+    ]
+    invalid = [item for item in conditions if item not in REDIAL_CONDITION_LABELS]
+    if invalid:
+        raise ValueError(f"不支持的重拨条件：{'、'.join(invalid)}")
+    if conditions and not redial_times:
+        raise ValueError("设置重拨条件前需先填写重拨次数与重拨间隔")
+
+    white_ids = []
+    for item in payload.get("customer_white_group_ids") or []:
+        value = _int(item)
+        if value > 0:
+            white_ids.append(value)
+
+    return {
+        "name": name,
+        "dialog_flow_id": dialog_flow_id,
+        "ids": ids,
+        "concurrency": concurrency,
+        "robots": robots,
+        "start_time": start_time,
+        "end_time": end_time,
+        "days": days,
+        "mode": mode,
+        "auto_start_time": auto_start_time,
+        "phone_type": phone_type,
+        "description": description,
+        "is_prior": bool(payload.get("is_prior")),
+        "cs_staff_group_id": max(0, _int(payload.get("cs_staff_group_id") or 0)),
+        "sms_template_id": max(0, _int(payload.get("sms_template_id") or 0)),
+        "redial_times": redial_times,
+        "redial_interval": redial_interval,
+        "redial_condition": conditions,
+        "customer_white_group_ids": white_ids,
+    }
+
+
 def create_task(payload: dict) -> dict:
-    values = _prepare_payload(payload)
-    if tanyibot.get(
-        "/apiEngine/robotCallJob/checkName",
-        params={"name": values["name"], "systemType": SYSTEM_TYPE},
-    ):
+    """网页端创建任务：走官方开放接口 /apiOpen/v1/job/create。"""
+    values = _prepare_create_payload(payload)
+    try:
+        name_exists = tanyibot.get(
+            "/apiEngine/robotCallJob/checkName",
+            params={"name": values["name"], "systemType": SYSTEM_TYPE},
+        )
+    except Exception as exc:  # noqa: BLE001
+        # 查重失败不阻断创建，官方创建接口仍会校验名称唯一性
+        log.warning("任务名称查重失败，继续创建：%s", exc)
+        name_exists = False
+    if name_exists:
         raise ValueError(f"任务名「{values['name']}」已存在，请换一个名称")
 
-    body = {
+    robot = {
+        "name": values["name"],
+        "dialogFlowId": values["dialog_flow_id"],
+        "mode": values["mode"],
+        "dailyStartTime": values["start_time"],
+        "dailyEndTime": values["end_time"],
+        "phoneType": values["phone_type"],
+        "robotCount": values["robots"],
+        "baseRobotCount": values["robots"],
+        "baseConcurrencyQuota": values["concurrency"],
         "concurrencyQuota": values["concurrency"],
-        "jobPhoneNumberIdList": values["ids"],
-        "robotCallJob": {
-            "name": values["name"],
-            "dialogFlowId": values["dialog_flow_id"],
-            "phoneType": values["phone_type"],
-            "mode": values["mode"],
-            "robotCount": values["robots"],
-            "baseRobotCount": values["robots"],
-            "baseConcurrencyQuota": values["concurrency"],
-            "concurrencyQuota": values["concurrency"],
-            "dailyStartTime": values["start_time"],
-            "dailyEndTime": values["end_time"],
-            "daysOfWeek": values["days"],
-            "onWorkingDays": False,
-            "priority": values["priority"],
-            "description": values["description"],
-            "robotCallJobType": "COMMON",
-            "redialTimes": 0,
-            "redialInterval": 0,
-            "redialCondition": [],
-            "csStaffGroupId": 0,
-            "transferPhoneChooseType": "POLLING",
-            "csDistributionMethod": "FREE",
-            "smsTemplateId": 0,
-            "smsPushType": "EVERY_PUSH",
-            "enableElasticRobot": False,
-            "customerWhiteGroupIds": [],
-        },
+        "daysOfWeek": values["days"],
+        "isPrior": values["is_prior"],
+        "robotCallJobType": "COMMON",
     }
-    data = tanyibot.post("/apiEngine/robotCallJob/create", body)
+    if values["mode"] == "AUTO":
+        robot["startTime"] = values["auto_start_time"]
+    if values["description"]:
+        robot["description"] = values["description"]
+    if values["cs_staff_group_id"]:
+        robot["csStaffGroupId"] = values["cs_staff_group_id"]
+    if values["sms_template_id"]:
+        robot["smsTemplateId"] = values["sms_template_id"]
+        robot["smsPushType"] = "EVERY_PUSH"
+        robot["smsPushAnswered"] = False
+    if values["redial_times"]:
+        robot["redialSettingList"] = [
+            {
+                "redialCondition": values["redial_condition"],
+                "redialInterval": values["redial_interval"],
+                "redialTimes": values["redial_times"],
+            }
+        ]
+    if values["customer_white_group_ids"]:
+        robot["customerWhiteGroupIds"] = values["customer_white_group_ids"]
+
+    data = tanyibot_openapi.post(
+        "/apiOpen/v1/job/create",
+        json_body={
+            "robotCallJob": robot,
+            "jobPhoneNumberIdList": values["ids"],
+            "concurrencyQuota": values["concurrency"],
+        },
+    )
     job_id = _extract_job_id(data)
     _bump_version()
     return {"id": job_id, "message": "任务已创建", "name": values["name"]}

@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS `customer_contact` (
 
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_subject_phone` (`subject_key`, `phone`),
+  KEY `idx_phone` (`phone`),
   KEY `idx_subject_key` (`subject_key`),
   KEY `idx_blacklist` (`is_blacklist`),
   KEY `idx_intent` (`ai_intent_level`),

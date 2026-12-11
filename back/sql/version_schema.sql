@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS `customer_contact` (
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_subject_phone` (`subject_key`,`phone`),
+  KEY `idx_phone` (`phone`),
   KEY `idx_subject_key` (`subject_key`),
   KEY `idx_blacklist` (`is_blacklist`),
   KEY `idx_intent` (`ai_intent_level`),

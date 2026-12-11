@@ -13,6 +13,7 @@ const emit = defineEmits(['update:visible', 'saved'])
 
 const formRef = ref(null)
 const saving = ref(false)
+const advancedKeys = ref([])
 
 const EMPTY_FORM = () => ({
   name: '',
@@ -25,7 +26,15 @@ const EMPTY_FORM = () => ({
   days_of_week: ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY'],
   mode: 'MANUAL',
   priority: 100,
-  description: ''
+  description: '',
+  start_time: '',
+  is_prior: false,
+  cs_staff_group_id: 0,
+  sms_template_id: 0,
+  redial_times: 0,
+  redial_interval: 0,
+  redial_condition: [],
+  customer_white_group_ids: []
 })
 
 const form = ref(EMPTY_FORM())
@@ -81,12 +90,40 @@ const dayOptions = computed(
   ]
 )
 
+const staffOptions = computed(() => [
+  { value: 0, label: '不转人工' },
+  ...(props.options?.staff_groups || []).map((item) => ({
+    value: item.id,
+    label: item.name
+  }))
+])
+
+const smsOptions = computed(() => [
+  { value: 0, label: '不发送短信' },
+  ...(props.options?.sms_templates || []).map((item) => ({
+    value: item.id,
+    label: item.name
+  }))
+])
+
+const whiteGroupOptions = computed(() =>
+  (props.options?.white_groups || []).map((item) => ({
+    value: item.id,
+    label: item.name
+  }))
+)
+
+const redialOptions = computed(() => props.options?.redial_conditions || [])
+
 watch(
   () => props.visible,
   (open) => {
     if (!open) return
+    advancedKeys.value = []
     if (props.mode === 'edit' && props.task) {
+      const base = EMPTY_FORM()
       form.value = {
+        ...base,
         name: props.task.name || '',
         dialog_flow_id: props.task.dialog_flow_id || undefined,
         phone_number_ids: [...(props.task.phone_number_ids || [])],
@@ -114,6 +151,23 @@ async function submit() {
   const errors = await formRef.value?.validate()
   if (errors) return
 
+  if (props.mode !== 'edit') {
+    if (form.value.mode === 'AUTO' && !form.value.start_time) {
+      Message.warning('请选择自动开始日期')
+      return
+    }
+    const redialTimes = Number(form.value.redial_times || 0)
+    const redialInterval = Number(form.value.redial_interval || 0)
+    if (Boolean(redialTimes) !== Boolean(redialInterval)) {
+      Message.warning('重拨次数与重拨间隔必须同时填写')
+      return
+    }
+    if (form.value.redial_condition?.length && !redialTimes) {
+      Message.warning('设置重拨条件前请先填写重拨次数与重拨间隔')
+      return
+    }
+  }
+
   saving.value = true
   try {
     const payload = {
@@ -123,11 +177,12 @@ async function submit() {
     if (props.mode === 'edit' && props.task) {
       await updateCallTask(props.task.id, payload)
       Message.success('任务已更新')
+      emit('saved', { created: false, id: props.task.id })
     } else {
-      await createCallTask(payload)
-      Message.success('任务已创建')
+      const result = await createCallTask(payload)
+      Message.success(result.message || '任务已创建')
+      emit('saved', { created: true, id: result.id })
     }
-    emit('saved')
     close()
   } catch (err) {
     Message.error(err.message || '保存失败')
@@ -196,24 +251,106 @@ async function submit() {
         <a-checkbox-group v-model="form.days_of_week" :options="dayOptions" />
       </a-form-item>
 
-      <a-form-item field="mode" label="启动方式">
-        <a-radio-group v-model="form.mode">
-          <a-radio value="MANUAL">手动启动</a-radio>
-          <a-radio value="AUTO">自动启动</a-radio>
-        </a-radio-group>
-      </a-form-item>
+      <template v-if="mode === 'edit'">
+        <a-form-item field="mode" label="启动方式">
+          <a-radio-group v-model="form.mode">
+            <a-radio value="MANUAL">手动启动</a-radio>
+            <a-radio value="AUTO">自动启动</a-radio>
+          </a-radio-group>
+        </a-form-item>
 
-      <a-form-item field="priority" label="优先级">
-        <a-input-number v-model="form.priority" :min="0" :max="9999" />
-      </a-form-item>
+        <a-form-item field="priority" label="优先级">
+          <a-input-number v-model="form.priority" :min="0" :max="9999" />
+        </a-form-item>
 
-      <a-form-item field="description" label="任务描述">
-        <a-textarea
-          v-model="form.description"
-          placeholder="选填，用于备注任务用途"
-          :auto-size="{ minRows: 2, maxRows: 4 }"
-        />
-      </a-form-item>
+        <a-form-item field="description" label="任务描述">
+          <a-textarea
+            v-model="form.description"
+            placeholder="选填，用于备注任务用途"
+            :auto-size="{ minRows: 2, maxRows: 4 }"
+          />
+        </a-form-item>
+      </template>
+
+      <a-collapse
+        v-else
+        v-model:active-key="advancedKeys"
+        :bordered="false"
+        class="advanced-collapse"
+      >
+        <a-collapse-item key="advanced" header="高级选项（选填）">
+          <a-form-item field="mode" label="启动方式">
+            <a-radio-group v-model="form.mode">
+              <a-radio value="MANUAL">手动启动</a-radio>
+              <a-radio value="AUTO">自动启动</a-radio>
+            </a-radio-group>
+          </a-form-item>
+
+          <a-form-item
+            v-if="form.mode === 'AUTO'"
+            field="start_time"
+            label="自动开始日期"
+          >
+            <a-date-picker
+              v-model="form.start_time"
+              show-time
+              format="YYYY-MM-DD HH:mm:ss"
+              value-format="YYYY-MM-DD HH:mm:ss"
+              placeholder="请选择自动开始时间"
+            />
+          </a-form-item>
+
+          <a-form-item field="is_prior" label="优先任务">
+            <a-switch v-model="form.is_prior" />
+            <span class="field-tip">开启后多任务并发不足时优先执行</span>
+          </a-form-item>
+
+          <div class="form-row">
+            <a-form-item field="redial_times" label="重拨次数">
+              <a-input-number v-model="form.redial_times" :min="0" :max="10" />
+            </a-form-item>
+            <a-form-item field="redial_interval" label="重拨间隔（分钟）">
+              <a-input-number v-model="form.redial_interval" :min="0" :max="10000" />
+            </a-form-item>
+          </div>
+
+          <a-form-item field="redial_condition" label="重拨条件">
+            <a-select
+              v-model="form.redial_condition"
+              :options="redialOptions"
+              multiple
+              allow-clear
+              placeholder="不选则不限"
+            />
+          </a-form-item>
+
+          <a-form-item field="cs_staff_group_id" label="转人工坐席组">
+            <a-select v-model="form.cs_staff_group_id" :options="staffOptions" />
+          </a-form-item>
+
+          <a-form-item field="sms_template_id" label="短信模板">
+            <a-select v-model="form.sms_template_id" :options="smsOptions" />
+          </a-form-item>
+
+          <a-form-item field="customer_white_group_ids" label="客户白名单组">
+            <a-select
+              v-model="form.customer_white_group_ids"
+              :options="whiteGroupOptions"
+              multiple
+              allow-clear
+              placeholder="不选则不限制"
+            />
+          </a-form-item>
+
+          <a-form-item field="description" label="任务描述">
+            <a-textarea
+              v-model="form.description"
+              placeholder="选填，用于备注任务用途"
+              :auto-size="{ minRows: 2, maxRows: 4 }"
+            />
+          </a-form-item>
+        </a-collapse-item>
+      </a-collapse>
     </a-form>
 
     <template #footer>
@@ -234,8 +371,22 @@ async function submit() {
   gap: 16px;
 }
 
+.advanced-collapse {
+  margin-top: 4px;
+  background: #f7f8fa;
+  border-radius: 4px;
+  padding: 0 12px;
+}
+
+.field-tip {
+  margin-left: 10px;
+  color: var(--text-3, #86909c);
+  font-size: 12px;
+}
+
 :deep(.arco-input-number),
 :deep(.arco-time-picker),
+:deep(.arco-date-picker),
 :deep(.arco-select) {
   width: 100%;
 }
