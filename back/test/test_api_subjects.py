@@ -35,8 +35,51 @@ class SubjectApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["total"], 1)
         search.assert_called_once_with(
-            keyword="测试", page=2, size=10, version="demo_v1"
+            keyword="测试",
+            page=2,
+            size=10,
+            version="demo_v1",
+            filters={
+                "last_intent_level": "",
+                "best_intent_level": "",
+                "blacklist": "",
+                "call_times_min": None,
+                "call_times_max": None,
+                "last_call_start": "",
+                "last_call_end": "",
+                "created_start": "",
+                "created_end": "",
+            },
         )
+
+    def test_list_subjects_passes_fixed_filters(self) -> None:
+        payload = {"items": [], "total": 0, "page": 1, "size": 20}
+        with mock.patch.object(
+            profile_service, "search_subjects_page", return_value=payload
+        ) as search:
+            response = self.client.get(
+                "/api/subjects",
+                params={
+                    "last_intent_level": "HIGH",
+                    "best_intent_level": "__UNRATED__",
+                    "blacklist": "1",
+                    "call_times_min": 2,
+                    "call_times_max": 10,
+                    "last_call_start": "2026-01-01",
+                    "last_call_end": "2026-12-31",
+                    "created_start": "2026-01-01",
+                    "created_end": "2026-12-31",
+                },
+            )
+        self.assertEqual(response.status_code, 200)
+        filters = search.call_args.kwargs["filters"]
+        self.assertEqual(filters["last_intent_level"], "HIGH")
+        self.assertEqual(filters["best_intent_level"], "__UNRATED__")
+        self.assertEqual(filters["blacklist"], "1")
+        self.assertEqual(filters["call_times_min"], 2)
+        self.assertEqual(filters["call_times_max"], 10)
+        self.assertEqual(filters["last_call_start"], "2026-01-01")
+        self.assertEqual(filters["created_end"], "2026-12-31")
 
     def test_detail_found(self) -> None:
         detail = {

@@ -43,13 +43,34 @@ def list_subjects(
     page: int = 1,
     size: int = 20,
     version: str = "",
+    last_intent_level: str = "",
+    best_intent_level: str = "",
+    blacklist: str = "",
+    call_times_min: int | None = None,
+    call_times_max: int | None = None,
+    last_call_start: str = "",
+    last_call_end: str = "",
+    created_start: str = "",
+    created_end: str = "",
 ) -> dict:
+    filters = {
+        "last_intent_level": last_intent_level,
+        "best_intent_level": best_intent_level,
+        "blacklist": blacklist,
+        "call_times_min": call_times_min,
+        "call_times_max": call_times_max,
+        "last_call_start": last_call_start,
+        "last_call_end": last_call_end,
+        "created_start": created_start,
+        "created_end": created_end,
+    }
     return _call(
         profile_service.search_subjects_page,
         keyword=keyword,
         page=page,
         size=size,
         version=version or None,
+        filters=filters,
     )
 
 

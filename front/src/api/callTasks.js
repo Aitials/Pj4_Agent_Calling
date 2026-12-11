@@ -96,6 +96,40 @@ export function cancelCallTaskImport(token) {
   }).then((res) => parseResponse(res, '取消失败'))
 }
 
+export function fetchTaskImportCandidates({ keyword = '', page = 1, pageSize = 50 } = {}) {
+  const query = new URLSearchParams()
+  if (keyword) query.set('keyword', keyword)
+  query.set('page', String(page))
+  query.set('page_size', String(pageSize))
+  return fetch(`/api/call-task-imports/candidates?${query.toString()}`, {
+    headers: { Accept: 'application/json' }
+  }).then((res) => parseResponse(res, '未开始任务加载失败'))
+}
+
+export function importSubjectsToTask(taskId, subjectKeys) {
+  return fetch(`/api/call-task-imports/${taskId}/subjects`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ subject_keys: subjectKeys })
+  }).then((res) => parseResponse(res, '导入任务失败'))
+}
+
+export function previewBatchImport(payload) {
+  return fetch('/api/call-task-imports/batch/preview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(payload)
+  }).then((res) => parseResponse(res, '批量导入预览失败'))
+}
+
+export function importBatchToTask(taskId, payload) {
+  return fetch(`/api/call-task-imports/batch/import/${taskId}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(payload)
+  }).then((res) => parseResponse(res, '批量导入任务失败'))
+}
+
 function tabFetcher(path, fallback) {
   return (taskId, params = {}) => {
     const query = new URLSearchParams()

@@ -1,7 +1,18 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { Message } from '@arco-design/web-vue'
 import { IconSearch } from '@arco-design/web-vue/es/icon'
 import EmptyBlock from '../components/EmptyBlock.vue'
+import CallTaskForm from '../components/CallTaskForm.vue'
+import { fetchProfileFieldVersions } from '../api/profileField'
+import {
+  fetchCallTaskImport,
+  fetchCallTaskOptions,
+  fetchTaskImportCandidates,
+  importBatchToTask,
+  importSubjectsToTask,
+  previewBatchImport
+} from '../api/callTasks'
 import {
   fetchSubjectAnalyses,
   fetchSubjectCalls,
@@ -41,6 +52,65 @@ const BLOCK_REASON = {
 }
 
 const keyword = ref('')
+const versionOptions = ref([])
+const filters = reactive({
+  version: '',
+  lastIntentLevel: '',
+  bestIntentLevel: '',
+  blacklist: '',
+  callTimesMin: undefined,
+  callTimesMax: undefined,
+  lastCallRange: [],
+  createdRange: []
+})
+const intentOptions = [
+  { value: 'HIGH', label: '高意向' },
+  { value: 'MEDIUM', label: '中意向' },
+  { value: 'LOW', label: '低意向' },
+  { value: 'INVALID', label: '无效' },
+  { value: '__UNRATED__', label: '未评定' }
+]
+const blacklistOptions = [
+  { value: '1', label: '是' },
+  { value: '0', label: '否' }
+]
+
+const selectedKeys = reactive(new Set())
+const importModalVisible = ref(false)
+const importStep = ref('select')
+const candidateTasks = ref([])
+const candidateLoading = ref(false)
+const candidateKeyword = ref('')
+const candidateError = ref('')
+const selectedTaskId = ref(null)
+const importStarting = ref(false)
+const importToken = ref('')
+const importState = ref(null)
+const taskFormVisible = ref(false)
+const taskOptions = ref({})
+const pendingImportAfterCreate = ref(false)
+const importSource = ref('selection')
+const batchVisible = ref(false)
+const batchKeyword = ref('')
+const batchFilters = reactive({
+  version: '',
+  lastIntentLevel: '',
+  bestIntentLevel: '',
+  blacklist: '',
+  callTimesMin: undefined,
+  callTimesMax: undefined,
+  lastCallRange: [],
+  createdRange: []
+})
+const batchPreview = ref(null)
+const batchLoading = ref(false)
+const batchError = ref('')
+const batchLimit = ref(0)
+const batchStarting = ref(false)
+const batchStale = ref(false)
+let importPollTimer = null
+let importRefreshing = false
+
 const items = ref([])
 const total = ref(0)
 const page = ref(1)
@@ -73,6 +143,70 @@ const latestOnly = ref(false)
 
 const selectedItem = computed(
   () => items.value.find((item) => item.subject_key === selectedKey.value) || null
+)
+
+const versionFilterOptions = computed(() => [
+  { value: '', label: '全部版本' },
+  ...versionOptions.value.map((item) => ({
+    value: item.version,
+    label: item.version
+  }))
+])
+
+const selectedCount = computed(() => selectedKeys.size)
+const pageAllSelected = computed(
+  () => items.value.length > 0 && items.value.every((item) => selectedKeys.has(item.subject_key))
+)
+const pageSomeSelected = computed(
+  () => !pageAllSelected.value && items.value.some((item) => selectedKeys.has(item.subject_key))
+)
+
+const IMPORT_STATUS_META = {
+  PARSING: { label: '匹配档案中', color: 'arcoblue' },
+  SUBMITTING: { label: '提交一知中', color: 'arcoblue' },
+  DONE: { label: '已完成', color: 'green' },
+  FAILED: { label: '失败', color: 'red' }
+}
+
+const importPercent = computed(() => {
+  const state = importState.value
+  if (!state) return 0
+  if (state.status === 'DONE') return 1
+  if (state.status === 'SUBMITTING') {
+    const total = Number(state.batches_total || 0)
+    return total ? Math.min(1, Number(state.batches_done || 0) / total) : 0
+  }
+  if (state.status === 'PARSING') {
+    const total = Number(state.progress?.total || 0)
+    return total ? Math.min(1, Number(state.progress?.processed || 0) / total) : 0
+  }
+  return 0
+})
+
+const importStatItems = computed(() => {
+  const counts = importState.value?.counts || {}
+  return [
+    { label: '客户数', value: counts.total_rows || 0 },
+    { label: '已提交', value: counts.submitted || 0 },
+    { label: '无有效号码', value: counts.unmatched || 0 },
+    { label: '黑名单', value: counts.blocked || 0 },
+    { label: '号码重复', value: counts.duplicate || 0 }
+  ]
+})
+
+const batchLimitMax = computed(() => Number(batchPreview.value?.limit || 0))
+const batchCanImport = computed(
+  () =>
+    !!batchPreview.value &&
+    !batchStale.value &&
+    Number(batchPreview.value.total || 0) > 0 &&
+    Number(batchLimit.value || 0) >= 1 &&
+    Number(batchLimit.value || 0) <= batchLimitMax.value
+)
+const candidateImportSummary = computed(() =>
+  importSource.value === 'batch'
+    ? `批量导入 ${batchLimit.value || 0} 个客户，选择一个未开始任务后导入。`
+    : `已勾选 ${selectedCount.value} 个客户，选择一个未开始任务后导入。`
 )
 
 const subject = computed(() => detail.value?.subject || {})
@@ -157,6 +291,15 @@ function primaryPhone(item) {
   return (primary || list[0] || {}).phone || ''
 }
 
+async function loadFilterOptions() {
+  try {
+    const data = await fetchProfileFieldVersions()
+    versionOptions.value = data.items || []
+  } catch {
+    versionOptions.value = []
+  }
+}
+
 async function loadList() {
   listLoading.value = true
   listError.value = ''
@@ -164,7 +307,17 @@ async function loadList() {
     const data = await fetchSubjects({
       keyword: keyword.value.trim(),
       page: page.value,
-      size: size.value
+      size: size.value,
+      version: filters.version,
+      lastIntentLevel: filters.lastIntentLevel,
+      bestIntentLevel: filters.bestIntentLevel,
+      blacklist: filters.blacklist,
+      callTimesMin: filters.callTimesMin,
+      callTimesMax: filters.callTimesMax,
+      lastCallStart: filters.lastCallRange?.[0] || '',
+      lastCallEnd: filters.lastCallRange?.[1] || '',
+      createdStart: filters.createdRange?.[0] || '',
+      createdEnd: filters.createdRange?.[1] || ''
     })
     items.value = data.items || []
     total.value = Number(data.total || 0)
@@ -281,9 +434,351 @@ function search() {
 
 function resetSearch() {
   keyword.value = ''
+  filters.version = ''
+  filters.lastIntentLevel = ''
+  filters.bestIntentLevel = ''
+  filters.blacklist = ''
+  filters.callTimesMin = undefined
+  filters.callTimesMax = undefined
+  filters.lastCallRange = []
+  filters.createdRange = []
   page.value = 1
   loadList()
 }
+
+function toggleSelect(item, checked) {
+  if (checked) {
+    selectedKeys.add(item.subject_key)
+  } else {
+    selectedKeys.delete(item.subject_key)
+  }
+}
+
+function togglePageSelection(checked) {
+  items.value.forEach((item) => {
+    if (checked) selectedKeys.add(item.subject_key)
+    else selectedKeys.delete(item.subject_key)
+  })
+}
+
+function clearSelection() {
+  selectedKeys.clear()
+}
+
+function copyCurrentFiltersToBatch() {
+  batchFilters.version = filters.version
+  batchFilters.lastIntentLevel = filters.lastIntentLevel
+  batchFilters.bestIntentLevel = filters.bestIntentLevel
+  batchFilters.blacklist = filters.blacklist
+  batchFilters.callTimesMin = filters.callTimesMin
+  batchFilters.callTimesMax = filters.callTimesMax
+  batchFilters.lastCallRange = [...(filters.lastCallRange || [])]
+  batchFilters.createdRange = [...(filters.createdRange || [])]
+}
+
+function batchPayload() {
+  return {
+    keyword: batchKeyword.value.trim(),
+    version: batchFilters.version,
+    last_intent_level: batchFilters.lastIntentLevel,
+    best_intent_level: batchFilters.bestIntentLevel,
+    blacklist: batchFilters.blacklist,
+    call_times_min: batchFilters.callTimesMin ?? null,
+    call_times_max: batchFilters.callTimesMax ?? null,
+    last_call_start: batchFilters.lastCallRange?.[0] || '',
+    last_call_end: batchFilters.lastCallRange?.[1] || '',
+    created_start: batchFilters.createdRange?.[0] || '',
+    created_end: batchFilters.createdRange?.[1] || ''
+  }
+}
+
+async function previewBatch() {
+  batchLoading.value = true
+  batchError.value = ''
+  try {
+    const data = await previewBatchImport(batchPayload())
+    batchPreview.value = data
+    batchLimit.value = Number(data.limit || 0)
+    batchStale.value = false
+  } catch (err) {
+    batchError.value = err.message || '批量导入预览失败'
+    batchPreview.value = null
+    batchLimit.value = 0
+  } finally {
+    batchLoading.value = false
+  }
+}
+
+function openBatchImportModal() {
+  if (
+    importToken.value &&
+    ['PARSING', 'SUBMITTING'].includes(importState.value?.status)
+  ) {
+    importModalVisible.value = true
+    importStep.value = 'progress'
+    startImportPolling()
+    return
+  }
+  copyCurrentFiltersToBatch()
+  batchKeyword.value = ''
+  batchPreview.value = null
+  batchError.value = ''
+  batchLimit.value = 0
+  batchStarting.value = false
+  batchVisible.value = true
+  previewBatch()
+}
+
+function closeBatchModal() {
+  batchVisible.value = false
+}
+
+function resetBatchFilters() {
+  batchKeyword.value = ''
+  batchFilters.version = ''
+  batchFilters.lastIntentLevel = ''
+  batchFilters.bestIntentLevel = ''
+  batchFilters.blacklist = ''
+  batchFilters.callTimesMin = undefined
+  batchFilters.callTimesMax = undefined
+  batchFilters.lastCallRange = []
+  batchFilters.createdRange = []
+  previewBatch()
+}
+
+function validateBatchLimit() {
+  if (!batchPreview.value || Number(batchPreview.value.total || 0) <= 0) {
+    Message.warning('当前筛选没有匹配客户')
+    return false
+  }
+  if (batchStale.value) {
+    Message.warning('筛选条件已修改，请先点击“查询 / 预览”')
+    return false
+  }
+  const value = Number(batchLimit.value || 0)
+  if (!Number.isInteger(value) || value < 1) {
+    Message.warning('导入数量必须是大于等于 1 的整数')
+    return false
+  }
+  if (value > batchLimitMax.value) {
+    Message.warning(`导入数量不能超过 ${batchLimitMax.value}`)
+    return false
+  }
+  return true
+}
+
+function openBatchExistingTask() {
+  if (!validateBatchLimit()) return
+  batchVisible.value = false
+  openCandidateModal('batch')
+}
+
+async function openBatchNewTask() {
+  if (!validateBatchLimit()) return
+  importSource.value = 'batch'
+  pendingImportAfterCreate.value = true
+  batchVisible.value = false
+  if (!taskOptions.value?.dialog_bots?.length) {
+    try {
+      taskOptions.value = await fetchCallTaskOptions()
+    } catch {
+      taskOptions.value = {}
+    }
+  }
+  taskFormVisible.value = true
+}
+
+function openCandidateModal(source) {
+  importSource.value = source
+  importModalVisible.value = true
+  importStep.value = 'select'
+  importState.value = null
+  importToken.value = ''
+  candidateKeyword.value = ''
+  selectedTaskId.value = null
+  loadCandidates()
+}
+
+async function loadCandidates() {
+  candidateLoading.value = true
+  candidateError.value = ''
+  try {
+    const data = await fetchTaskImportCandidates({
+      keyword: candidateKeyword.value.trim(),
+      page: 1,
+      pageSize: 50
+    })
+    candidateTasks.value = data.items || []
+    if (!candidateTasks.value.some((item) => item.id === selectedTaskId.value)) {
+      selectedTaskId.value = candidateTasks.value[0]?.id ?? null
+    }
+  } catch (err) {
+    candidateError.value = err.message || '未开始任务加载失败'
+    candidateTasks.value = []
+    selectedTaskId.value = null
+  } finally {
+    candidateLoading.value = false
+  }
+}
+
+function openImportTaskModal() {
+  if (
+    importToken.value &&
+    ['PARSING', 'SUBMITTING'].includes(importState.value?.status)
+  ) {
+    importModalVisible.value = true
+    importStep.value = 'progress'
+    startImportPolling()
+    return
+  }
+  if (!selectedKeys.size) {
+    Message.warning('请先勾选客户')
+    return
+  }
+  openCandidateModal('selection')
+}
+
+function closeImportModal() {
+  stopImportPolling()
+  importModalVisible.value = false
+  importStep.value = 'select'
+  importState.value = null
+  importToken.value = ''
+}
+
+function stopImportPolling() {
+  if (!importPollTimer) return
+  clearInterval(importPollTimer)
+  importPollTimer = null
+}
+
+async function refreshImportState() {
+  if (!importToken.value || importRefreshing) return
+  importRefreshing = true
+  try {
+    const data = await fetchCallTaskImport(importToken.value)
+    importState.value = data
+    if (['DONE', 'FAILED'].includes(data.status)) {
+      stopImportPolling()
+      if (data.status === 'DONE') {
+        if (importSource.value === 'selection') clearSelection()
+        loadList()
+      }
+    }
+  } catch (err) {
+    stopImportPolling()
+    Message.error(err.message || '导入进度加载失败')
+  } finally {
+    importRefreshing = false
+  }
+}
+
+function startImportPolling() {
+  stopImportPolling()
+  importPollTimer = setInterval(refreshImportState, 1500)
+  refreshImportState()
+}
+
+async function startImportForTask(taskId) {
+  if (!taskId) {
+    Message.warning('请选择未开始任务')
+    return
+  }
+  if (!selectedKeys.size) {
+    Message.warning('请先勾选客户')
+    return
+  }
+  importStarting.value = true
+  try {
+    const state = await importSubjectsToTask(taskId, [...selectedKeys])
+    importToken.value = state.token
+    importState.value = state
+    importStep.value = 'progress'
+    importModalVisible.value = true
+    startImportPolling()
+  } catch (err) {
+    Message.error(err.message || '导入任务失败')
+  } finally {
+    importStarting.value = false
+  }
+}
+
+async function startBatchImportForTask(taskId) {
+  if (!taskId) {
+    Message.warning('请选择未开始任务')
+    return
+  }
+  if (!validateBatchLimit()) return
+  importStarting.value = true
+  try {
+    const state = await importBatchToTask(taskId, {
+      ...batchPayload(),
+      limit: Number(batchLimit.value)
+    })
+    importToken.value = state.token
+    importState.value = state
+    importStep.value = 'progress'
+    importModalVisible.value = true
+    startImportPolling()
+  } catch (err) {
+    Message.error(err.message || '批量导入任务失败')
+  } finally {
+    importStarting.value = false
+  }
+}
+
+async function confirmImportExisting() {
+  if (importSource.value === 'batch') {
+    await startBatchImportForTask(selectedTaskId.value)
+  } else {
+    await startImportForTask(selectedTaskId.value)
+  }
+}
+
+async function openNewTaskForImport() {
+  importSource.value = 'selection'
+  pendingImportAfterCreate.value = true
+  importModalVisible.value = false
+  if (!taskOptions.value?.dialog_bots?.length) {
+    try {
+      taskOptions.value = await fetchCallTaskOptions()
+    } catch {
+      taskOptions.value = {}
+    }
+  }
+  taskFormVisible.value = true
+}
+
+async function onTaskCreated(result) {
+  const shouldImport = pendingImportAfterCreate.value
+  const source = importSource.value
+  pendingImportAfterCreate.value = false
+  if (shouldImport && result?.created && result.id) {
+    if (source === 'batch') {
+      await startBatchImportForTask(result.id)
+    } else {
+      await startImportForTask(result.id)
+    }
+  }
+}
+
+watch(taskFormVisible, (open) => {
+  if (!open) pendingImportAfterCreate.value = false
+})
+
+watch(
+  batchFilters,
+  () => {
+    if (batchPreview.value) batchStale.value = true
+  },
+  { deep: true }
+)
+
+watch(batchKeyword, () => {
+  if (batchPreview.value) batchStale.value = true
+})
+
+onBeforeUnmount(stopImportPolling)
 
 function onPageChange(current) {
   page.value = current
@@ -305,37 +800,159 @@ function onLatestChange() {
   loadAnalyses()
 }
 
-onMounted(loadList)
+onMounted(() => {
+  loadFilterOptions()
+  loadList()
+})
 </script>
 
 <template>
   <div class="customer-page">
-    <section class="card list-panel">
-      <div class="list-head">
-        <h3>客户档案</h3>
-        <span class="list-count">共 {{ total }} 个</span>
-      </div>
+    <section class="card filter-bar">
+      <div class="filter-grid">
+        <div class="filter-item filter-keyword">
+          <span class="filter-label">关键词</span>
+          <a-input
+            v-model="keyword"
+            size="small"
+            allow-clear
+            placeholder="客户名称 / 联系人 / 号码"
+            @press-enter="search"
+          >
+            <template #prefix><IconSearch /></template>
+          </a-input>
+        </div>
 
-      <div class="list-search-row">
-        <a-input
-          v-model="keyword"
-          size="small"
-          allow-clear
-          placeholder="搜索客户名称 / 联系人 / 号码"
-          class="list-search"
-          @press-enter="search"
-        >
-          <template #prefix><IconSearch /></template>
-        </a-input>
-        <div class="list-search-actions">
+        <div class="filter-item">
+          <span class="filter-label">档案版本</span>
+          <a-select
+            v-model="filters.version"
+            size="small"
+            :options="versionFilterOptions"
+          />
+        </div>
+
+        <div class="filter-item">
+          <span class="filter-label">最近意向</span>
+          <a-select
+            v-model="filters.lastIntentLevel"
+            size="small"
+            :options="intentOptions"
+            allow-clear
+            placeholder="全部"
+          />
+        </div>
+
+        <div class="filter-item">
+          <span class="filter-label">最高意向</span>
+          <a-select
+            v-model="filters.bestIntentLevel"
+            size="small"
+            :options="intentOptions"
+            allow-clear
+            placeholder="全部"
+          />
+        </div>
+
+        <div class="filter-item">
+          <span class="filter-label">黑名单</span>
+          <a-select
+            v-model="filters.blacklist"
+            size="small"
+            :options="blacklistOptions"
+            allow-clear
+            placeholder="全部"
+          />
+        </div>
+
+        <div class="filter-item">
+          <span class="filter-label">外呼次数</span>
+          <a-input-number
+            v-model="filters.callTimesMin"
+            size="small"
+            :min="0"
+            placeholder="最少"
+            class="filter-number"
+          />
+          <span class="range-split">-</span>
+          <a-input-number
+            v-model="filters.callTimesMax"
+            size="small"
+            :min="0"
+            placeholder="最多"
+            class="filter-number"
+          />
+        </div>
+
+        <div class="filter-item">
+          <span class="filter-label">最近通话</span>
+          <a-range-picker
+            v-model="filters.lastCallRange"
+            value-format="YYYY-MM-DD"
+            format="YYYY-MM-DD"
+            size="small"
+            class="filter-range"
+          />
+        </div>
+
+        <div class="filter-item">
+          <span class="filter-label">创建时间</span>
+          <a-range-picker
+            v-model="filters.createdRange"
+            value-format="YYYY-MM-DD"
+            format="YYYY-MM-DD"
+            size="small"
+            class="filter-range"
+          />
+        </div>
+
+        <div class="filter-actions filter-import-actions">
+          <a-button
+            type="primary"
+            size="small"
+            :disabled="
+              !selectedCount && !['PARSING', 'SUBMITTING'].includes(importState?.status)
+            "
+            @click="openImportTaskModal"
+          >
+            导入任务
+          </a-button>
+          <a-button size="small" @click="openBatchImportModal">批量导入任务</a-button>
+        </div>
+
+        <div class="filter-actions">
           <a-button type="primary" size="small" @click="search">查询</a-button>
           <a-button size="small" @click="resetSearch">重置</a-button>
         </div>
       </div>
+    </section>
 
-      <a-alert v-if="listError" type="error" closable class="list-alert" @close="listError = ''">
-        {{ listError }}
-      </a-alert>
+    <div class="customer-body">
+      <section class="card list-panel">
+        <div class="list-head">
+          <div class="list-head-title">
+            <h3>客户档案</h3>
+            <span class="list-count">共 {{ total }} 个</span>
+          </div>
+          <span class="selected-count">已选 {{ selectedCount }} 个</span>
+        </div>
+
+        <div class="selection-tools">
+          <a-checkbox
+            :model-value="pageAllSelected"
+            :indeterminate="pageSomeSelected"
+            @change="togglePageSelection"
+          >
+            全选当前页
+          </a-checkbox>
+          <a-button size="mini" :disabled="!selectedCount" @click="clearSelection">
+            清空选择
+          </a-button>
+        </div>
+
+        <a-alert v-if="listError" type="error" closable class="list-alert" @close="listError = ''">
+          {{ listError }}
+        </a-alert>
 
       <a-spin :loading="listLoading" class="list-spin">
         <div v-if="items.length" class="subject-list">
@@ -347,6 +964,12 @@ onMounted(loadList)
             @click="selectSubject(item.subject_key)"
           >
             <div class="subject-top">
+              <a-checkbox
+                class="subject-check"
+                :model-value="selectedKeys.has(item.subject_key)"
+                @click.stop
+                @change="(checked) => toggleSelect(item, checked)"
+              />
               <span class="subject-name" :title="item.subject_name">
                 {{ item.subject_name || '-' }}
               </span>
@@ -655,15 +1278,436 @@ onMounted(loadList)
         </a-spin>
       </template>
     </section>
+    </div>
+
+    <a-modal
+      v-model:visible="batchVisible"
+      title="批量导入任务"
+      :width="820"
+      :mask-closable="false"
+      :footer="false"
+      @cancel="closeBatchModal"
+    >
+      <div class="filter-grid batch-filter-grid">
+        <div class="filter-item filter-keyword">
+          <span class="filter-label">关键词</span>
+          <a-input
+            v-model="batchKeyword"
+            size="small"
+            allow-clear
+            placeholder="客户名称 / 联系人 / 号码"
+            @press-enter="previewBatch"
+          >
+            <template #prefix><IconSearch /></template>
+          </a-input>
+        </div>
+
+        <div class="filter-item">
+          <span class="filter-label">档案版本</span>
+          <a-select
+            v-model="batchFilters.version"
+            size="small"
+            :options="versionFilterOptions"
+          />
+        </div>
+
+        <div class="filter-item">
+          <span class="filter-label">最近意向</span>
+          <a-select
+            v-model="batchFilters.lastIntentLevel"
+            size="small"
+            :options="intentOptions"
+            allow-clear
+            placeholder="全部"
+          />
+        </div>
+
+        <div class="filter-item">
+          <span class="filter-label">最高意向</span>
+          <a-select
+            v-model="batchFilters.bestIntentLevel"
+            size="small"
+            :options="intentOptions"
+            allow-clear
+            placeholder="全部"
+          />
+        </div>
+
+        <div class="filter-item">
+          <span class="filter-label">黑名单</span>
+          <a-select
+            v-model="batchFilters.blacklist"
+            size="small"
+            :options="blacklistOptions"
+            allow-clear
+            placeholder="全部"
+          />
+        </div>
+
+        <div class="filter-item">
+          <span class="filter-label">外呼次数</span>
+          <a-input-number
+            v-model="batchFilters.callTimesMin"
+            size="small"
+            :min="0"
+            placeholder="最少"
+            class="filter-number"
+          />
+          <span class="range-split">-</span>
+          <a-input-number
+            v-model="batchFilters.callTimesMax"
+            size="small"
+            :min="0"
+            placeholder="最多"
+            class="filter-number"
+          />
+        </div>
+
+        <div class="filter-item">
+          <span class="filter-label">最近通话</span>
+          <a-range-picker
+            v-model="batchFilters.lastCallRange"
+            value-format="YYYY-MM-DD"
+            format="YYYY-MM-DD"
+            size="small"
+            class="filter-range"
+          />
+        </div>
+
+        <div class="filter-item">
+          <span class="filter-label">创建时间</span>
+          <a-range-picker
+            v-model="batchFilters.createdRange"
+            value-format="YYYY-MM-DD"
+            format="YYYY-MM-DD"
+            size="small"
+            class="filter-range"
+          />
+        </div>
+      </div>
+
+      <div class="batch-filter-actions">
+        <a-button type="primary" size="small" :loading="batchLoading" @click="previewBatch">
+          查询 / 预览
+        </a-button>
+        <a-button size="small" @click="resetBatchFilters">重置</a-button>
+      </div>
+
+      <div v-if="batchStale" class="muted batch-stale-tip">
+        筛选条件已修改，请重新点击“查询 / 预览”。
+      </div>
+
+      <a-alert v-if="batchError" type="error" class="import-alert">
+        {{ batchError }}
+      </a-alert>
+
+      <a-spin :loading="batchLoading" class="batch-preview-spin">
+        <template v-if="batchPreview">
+          <div class="batch-summary">
+            <div class="batch-summary-item">
+              <span>匹配客户</span>
+              <b>{{ batchPreview.total }}</b>
+            </div>
+            <div class="batch-summary-item">
+              <span>可导入上限</span>
+              <b>{{ batchPreview.limit }}</b>
+            </div>
+            <div class="batch-summary-item">
+              <span>系统上限</span>
+              <b>{{ batchPreview.max_limit }}</b>
+            </div>
+          </div>
+
+          <div class="import-samples">
+            <div class="samples-title">客户样例（前 2 条）</div>
+            <div
+              v-for="item in batchPreview.sample"
+              :key="item.subject_key"
+              class="batch-sample"
+            >
+              <b>{{ item.subject_name || '-' }}</b>
+              <span>{{ primaryPhone(item) || '无号码' }}</span>
+              <span>{{ intentLabel(item.last_intent_level) }}</span>
+              <span>{{ item.version || '-' }}</span>
+            </div>
+            <EmptyBlock v-if="!batchPreview.sample.length" />
+          </div>
+
+          <div class="batch-limit">
+            <span class="filter-label">导入数量</span>
+            <a-input-number
+              v-model="batchLimit"
+              size="small"
+              :min="1"
+              :max="batchLimitMax"
+              class="batch-limit-input"
+            />
+            <span class="muted">最多 {{ batchLimitMax }} 个</span>
+          </div>
+
+          <div v-if="batchPreview.total > batchPreview.max_limit" class="muted">
+            匹配 {{ batchPreview.total }} 个，系统最多导入 {{ batchPreview.max_limit }} 个。
+          </div>
+        </template>
+        <div v-else-if="!batchLoading" class="candidate-empty">
+          <EmptyBlock />
+          <span>点击“查询 / 预览”查看匹配客户</span>
+        </div>
+      </a-spin>
+
+      <div class="import-modal-foot">
+        <a-button :disabled="!batchCanImport" @click="openBatchExistingTask">
+          导入现有任务
+        </a-button>
+        <a-button type="primary" :disabled="!batchCanImport" @click="openBatchNewTask">
+          新建任务导入
+        </a-button>
+        <a-button @click="closeBatchModal">取消</a-button>
+      </div>
+    </a-modal>
+
+    <a-modal
+      v-model:visible="importModalVisible"
+      :title="importSource === 'batch' ? '选择未开始任务' : '导入客户到任务'"
+      :width="720"
+      :mask-closable="false"
+      :footer="false"
+      @cancel="closeImportModal"
+    >
+      <template v-if="importStep === 'select'">
+        <a-alert type="info" class="import-alert">
+          {{ candidateImportSummary }}
+        </a-alert>
+
+        <a-input-search
+          v-model="candidateKeyword"
+          size="small"
+          placeholder="搜索任务名称"
+          allow-clear
+          class="candidate-search"
+          @search="loadCandidates"
+          @press-enter="loadCandidates"
+        />
+
+        <a-alert v-if="candidateError" type="error" class="import-alert">
+          {{ candidateError }}
+        </a-alert>
+
+        <a-spin :loading="candidateLoading" class="candidate-spin">
+          <div v-if="candidateTasks.length" class="candidate-list">
+            <div
+              v-for="task in candidateTasks"
+              :key="task.id"
+              class="candidate-item"
+              :class="{ active: selectedTaskId === task.id }"
+              @click="selectedTaskId = task.id"
+            >
+              <a-radio :model-value="selectedTaskId === task.id" />
+              <div class="candidate-main">
+                <div class="candidate-name">{{ task.name }}</div>
+                <div class="candidate-meta">
+                  话术：{{ task.dialog_flow_name || '-' }} · 创建：{{ task.create_time || '-' }}
+                </div>
+              </div>
+              <a-tag color="blue" size="small">未开始</a-tag>
+            </div>
+          </div>
+          <div v-else class="candidate-empty">
+            <EmptyBlock />
+            <span>暂无未开始任务，可以新建任务并导入</span>
+          </div>
+        </a-spin>
+
+        <div class="import-modal-foot">
+          <a-button v-if="importSource !== 'batch'" @click="openNewTaskForImport">
+            新建任务并导入
+          </a-button>
+          <a-button
+            type="primary"
+            :loading="importStarting"
+            :disabled="!selectedTaskId"
+            @click="confirmImportExisting"
+          >
+            确认导入
+          </a-button>
+        </div>
+      </template>
+
+      <template v-else>
+        <div class="progress-head">
+          <div class="progress-head-main">
+            <b>{{ importState?.task_name || '-' }}</b>
+            <span class="muted">{{ importState?.file_name || '' }}</span>
+          </div>
+          <a-tag
+            :color="IMPORT_STATUS_META[importState?.status]?.color || 'gray'"
+            size="small"
+          >
+            {{ IMPORT_STATUS_META[importState?.status]?.label || importState?.status || '-' }}
+          </a-tag>
+        </div>
+
+        <a-alert
+          v-if="importState?.status === 'FAILED'"
+          type="error"
+          class="import-alert"
+        >
+          {{ importState.error || importState.message }}
+        </a-alert>
+        <a-alert
+          v-else-if="importState?.status === 'DONE'"
+          type="success"
+          class="import-alert"
+        >
+          {{ importState.message }}
+        </a-alert>
+
+        <a-alert
+          v-if="importState?.warnings?.length"
+          type="warning"
+          class="import-alert"
+        >
+          <div v-for="item in importState.warnings" :key="item">{{ item }}</div>
+        </a-alert>
+
+        <a-progress
+          v-if="['PARSING', 'SUBMITTING'].includes(importState?.status)"
+          :percent="importPercent"
+          :show-text="false"
+          class="import-progress"
+        />
+
+        <div class="import-stats">
+          <div v-for="item in importStatItems" :key="item.label" class="import-stat">
+            <span>{{ item.label }}</span>
+            <b>{{ item.value }}</b>
+          </div>
+        </div>
+
+        <div v-if="importState?.samples?.unmatched?.length" class="import-samples">
+          <div class="samples-title">无有效号码，已跳过</div>
+          <div
+            v-for="item in importState.samples.unmatched"
+            :key="`u-${item.row}`"
+            class="sample-line"
+          >
+            第 {{ item.row }} 个客户 · {{ item.reason || '无有效号码' }}
+          </div>
+        </div>
+
+        <div v-if="importState?.samples?.blocked?.length" class="import-samples">
+          <div class="samples-title">命中黑名单/禁拨，已跳过</div>
+          <div
+            v-for="item in importState.samples.blocked"
+            :key="`b-${item.row}`"
+            class="sample-line"
+          >
+            第 {{ item.row }} 个客户 · {{ item.phone }} · {{ item.reason }}
+          </div>
+        </div>
+
+        <div class="import-modal-foot">
+          <span
+            v-if="!['DONE', 'FAILED'].includes(importState?.status)"
+            class="muted import-hint"
+          >
+            导入在后台执行，关闭窗口不会中断。
+          </span>
+          <a-button
+            v-if="['DONE', 'FAILED'].includes(importState?.status)"
+            type="primary"
+            @click="closeImportModal"
+          >
+            关闭
+          </a-button>
+          <a-button v-else @click="closeImportModal">关闭窗口</a-button>
+        </div>
+      </template>
+    </a-modal>
+
+    <CallTaskForm
+      v-model:visible="taskFormVisible"
+      mode="create"
+      :task="null"
+      :options="taskOptions"
+      @saved="onTaskCreated"
+    />
   </div>
 </template>
 
 <style scoped>
 .customer-page {
   display: flex;
-  gap: 16px;
+  flex-direction: column;
+  gap: 12px;
   height: calc(100vh - var(--header-height) - 32px);
   min-height: 560px;
+}
+
+.customer-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 16px;
+}
+
+.filter-bar {
+  flex: none;
+  padding: 14px 16px;
+}
+
+.filter-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+.filter-keyword {
+  grid-column: span 2;
+}
+
+.filter-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.filter-label {
+  flex: none;
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.filter-item :deep(.arco-input-wrapper),
+.filter-item :deep(.arco-select),
+.filter-item :deep(.arco-picker) {
+  flex: 1;
+  min-width: 0;
+}
+
+.filter-number {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+
+.range-split {
+  color: var(--text-4);
+  font-size: 12px;
+}
+
+.filter-range {
+  flex: 1;
+  min-width: 0;
+}
+
+.filter-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .list-panel {
@@ -703,23 +1747,6 @@ onMounted(loadList)
 .list-count {
   color: var(--text-3);
   font-size: 12px;
-}
-
-.list-search-row {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.list-search {
-  width: 100%;
-}
-
-.list-search-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 
 .list-alert {
@@ -1059,7 +2086,271 @@ onMounted(loadList)
   font-size: 12px;
 }
 
+.list-head-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.selected-count {
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.selection-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.subject-check {
+  flex: none;
+}
+
+.filter-import-actions {
+  justify-content: flex-start;
+}
+
+.filter-actions {
+  flex-wrap: wrap;
+}
+
+.import-alert {
+  margin-bottom: 12px;
+}
+
+.batch-filter-grid {
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.batch-filter-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.batch-stale-tip {
+  margin: -4px 0 10px;
+}
+
+.batch-preview-spin {
+  display: block;
+  min-height: 120px;
+}
+
+.batch-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.batch-summary-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: #f7f8fa;
+  font-size: 12px;
+}
+
+.batch-summary-item span {
+  color: var(--text-3);
+}
+
+.batch-summary-item b {
+  color: var(--text-1);
+  font-size: 18px;
+}
+
+.batch-sample {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--border-light);
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.batch-sample:last-child {
+  border-bottom: none;
+}
+
+.batch-sample b {
+  min-width: 140px;
+  color: var(--text-1);
+  font-weight: 500;
+}
+
+.batch-limit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  font-size: 12px;
+}
+
+.batch-limit-input {
+  width: 140px;
+}
+
+.candidate-search {
+  margin-bottom: 12px;
+}
+
+.candidate-spin {
+  display: block;
+  min-height: 160px;
+}
+
+.candidate-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.candidate-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.candidate-item.active {
+  border-color: #bedaff;
+  background: var(--primary-light);
+}
+
+.candidate-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.candidate-name {
+  color: var(--text-1);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.candidate-meta {
+  margin-top: 4px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.candidate-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 30px 0;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.import-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.import-hint {
+  margin-right: auto;
+}
+
+.progress-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.progress-head-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.progress-head-main b {
+  font-size: 14px;
+  word-break: break-all;
+}
+
+.import-progress {
+  margin-bottom: 14px;
+}
+
+.import-stats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.import-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: #f7f8fa;
+  font-size: 12px;
+}
+
+.import-stat span {
+  color: var(--text-3);
+}
+
+.import-stat b {
+  color: var(--text-1);
+  font-size: 18px;
+}
+
+.import-samples {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: #f7f8fa;
+  font-size: 12px;
+}
+
+.samples-title {
+  margin-bottom: 6px;
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.sample-line {
+  color: var(--text-3);
+  line-height: 20px;
+}
+
 @media (max-width: 1200px) {
+  .filter-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .filter-keyword {
+    grid-column: span 2;
+  }
+
   .list-panel {
     width: 330px;
     flex-basis: 330px;
@@ -1069,7 +2360,22 @@ onMounted(loadList)
 @media (max-width: 900px) {
   .customer-page {
     height: auto;
+  }
+
+  .customer-body {
     flex-direction: column;
+  }
+
+  .filter-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .filter-keyword {
+    grid-column: span 1;
+  }
+
+  .filter-actions {
+    justify-content: flex-start;
   }
 
   .list-panel {

@@ -151,14 +151,34 @@ def search_subjects_page(
     page: int = 1,
     size: int = 20,
     version: str | None = None,
+    filters: dict | None = None,
 ) -> dict:
     """网页列表分页查询，keyword 为空时返回全部主体。"""
     result = subject_repo.search_subjects_page(
-        keyword=keyword, page=page, size=size, version=version
+        keyword=keyword,
+        page=page,
+        size=size,
+        version=version,
+        filters=filters,
     )
     if result.get("items"):
         blocklist.annotate_rows(result["items"])
     return result
+
+
+def list_subject_keys(
+    keyword: str = "",
+    version: str | None = None,
+    filters: dict | None = None,
+    limit: int = 100,
+) -> list[str]:
+    """按筛选条件取前 N 个主体 ID，供批量导入使用。"""
+    return subject_repo.list_subject_keys(
+        keyword=keyword,
+        version=version,
+        filters=filters,
+        limit=limit,
+    )
 
 
 def refresh_aggregates(

@@ -220,21 +220,21 @@ def get_field_definitions(version: str, agent_visible_only: bool = False) -> lis
 def _query_subjects(
     where: str, params: tuple, limit: int, version: str | None, offset: int = 0
 ) -> list[dict]:
-    sql = f"SELECT * FROM `subject` WHERE {where}"
+    sql = f"SELECT s.* FROM `subject` s WHERE {where}"
     values = list(params)
     if version:
-        sql += " AND `version` = %s"
+        sql += " AND s.`version` = %s"
         values.append(str(version).strip().upper())
-    sql += " ORDER BY `updated_at` DESC, `id` DESC LIMIT %s OFFSET %s"
+    sql += " ORDER BY s.`updated_at` DESC, s.`id` DESC LIMIT %s OFFSET %s"
     values.extend([limit, max(0, int(offset or 0))])
     return _query(sql, tuple(values))
 
 
 def _count_subjects(where: str, params: tuple, version: str | None) -> int:
-    sql = f"SELECT COUNT(*) AS total FROM `subject` WHERE {where}"
+    sql = f"SELECT COUNT(*) AS total FROM `subject` s WHERE {where}"
     values = list(params)
     if version:
-        sql += " AND `version` = %s"
+        sql += " AND s.`version` = %s"
         values.append(str(version).strip().upper())
     rows = _query(sql, tuple(values))
     return int(rows[0].get("total") or 0) if rows else 0
@@ -298,25 +298,92 @@ def search_subjects(
     return result
 
 
+_INTENT_LEVELS = {"HIGH", "MEDIUM", "LOW", "INVALID"}
+_UNRATED = "__UNRATED__"
+
+
+def _build_filter_conditions(filters: dict) -> tuple[str, list]:
+    """主表固定字段筛选：意向、黑名单、外呼次数、最近通话/创建时间。"""
+    clauses: list[str] = []
+    params: list = []
+
+    for field in ("last_intent_level", "best_intent_level"):
+        value = str(filters.get(field) or "").strip().upper()
+        if value == _UNRATED:
+            clauses.append(f"(s.`{field}` IS NULL OR s.`{field}` = '')")
+        elif value in _INTENT_LEVELS:
+            clauses.append(f"s.`{field}` = %s")
+            params.append(value)
+
+    blacklist = str(filters.get("blacklist") or "").strip()
+    if blacklist in ("0", "1"):
+        blocked = (
+            "(s.`subject_key` IN ("
+            "  SELECT `subject_key` FROM `subject_blocklist` WHERE `is_active` = 1"
+            ") OR EXISTS ("
+            "  SELECT 1 FROM `customer_contact` c "
+            "  JOIN `phone_blocklist` p "
+            "    ON p.`phone_normalized` = c.`phone` AND p.`is_active` = 1 "
+            "  WHERE c.`subject_key` = s.`subject_key`"
+            "))"
+        )
+        clauses.append(blocked if blacklist == "1" else f"NOT {blocked}")
+
+    for field, key, op in (
+        ("call_times", "call_times_min", ">="),
+        ("call_times", "call_times_max", "<="),
+        ("last_call_at", "last_call_start", ">="),
+        ("last_call_at", "last_call_end", "<="),
+        ("created_at", "created_start", ">="),
+        ("created_at", "created_end", "<="),
+    ):
+        value = filters.get(key)
+        if value is None or value == "":
+            continue
+        if field in ("last_call_at", "created_at") and len(str(value)) == 10:
+            # 日期选择器只传 YYYY-MM-DD，结束日补到当天 23:59:59
+            value = f"{value} {'23:59:59' if op == '<=' else '00:00:00'}"
+        clauses.append(f"s.`{field}` {op} %s")
+        params.append(value)
+
+    return " AND ".join(clauses), params
+
+
+def _build_search_where(
+    keyword: str, version: str | None, filters: dict | None
+) -> tuple[str, tuple, str | None] | None:
+    """组合关键词匹配与固定字段筛选；无匹配条件时返回 None。"""
+    text = str(keyword or "").strip()
+    match_type = None
+    if text:
+        match = _match_condition(text, version)
+        if not match:
+            return None
+        where, params, match_type = match
+    else:
+        where, params = "1=1", ()
+
+    extra_where, extra_params = _build_filter_conditions(filters or {})
+    if extra_where:
+        where = f"({where}) AND ({extra_where})"
+        params = tuple(params) + tuple(extra_params)
+    return where, tuple(params), match_type
+
+
 def search_subjects_page(
     keyword: str = "",
     page: int = 1,
     size: int = 20,
     version: str | None = None,
+    filters: dict | None = None,
 ) -> dict:
     """网页列表分页查询；keyword 为空时返回全部主体。"""
     page = max(1, int(page or 1))
     size = max(1, min(int(size or 20), 100))
-    text = str(keyword or "").strip()
-
-    match_type = None
-    if text:
-        match = _match_condition(text, version)
-        if not match:
-            return {"items": [], "total": 0, "page": page, "size": size}
-        where, params, match_type = match
-    else:
-        where, params = "1=1", ()
+    built = _build_search_where(keyword, version, filters)
+    if not built:
+        return {"items": [], "total": 0, "page": page, "size": size}
+    where, params, match_type = built
 
     total = _count_subjects(where, params, version)
     if total == 0:
@@ -331,6 +398,34 @@ def search_subjects_page(
         profile["match_type"] = match_type
         items.append(profile)
     return {"items": items, "total": total, "page": page, "size": size}
+
+
+def list_subject_keys(
+    keyword: str = "",
+    version: str | None = None,
+    filters: dict | None = None,
+    limit: int = 100,
+) -> list[str]:
+    """按筛选条件取前 N 个主体 ID（更新时间倒序），供批量导入使用。"""
+    limit = max(1, int(limit or 1))
+    built = _build_search_where(keyword, version, filters)
+    if not built:
+        return []
+    where, params, _ = built
+
+    sql = f"SELECT s.`subject_key` FROM `subject` s WHERE {where}"
+    values = list(params)
+    if version:
+        sql += " AND s.`version` = %s"
+        values.append(str(version).strip().upper())
+    sql += " ORDER BY s.`updated_at` DESC, s.`id` DESC LIMIT %s"
+    values.append(limit)
+    rows = _query(sql, tuple(values))
+    return [
+        str(row.get("subject_key"))
+        for row in rows
+        if row.get("subject_key")
+    ]
 
 
 def create_subject(draft: SubjectDraft) -> Subject:

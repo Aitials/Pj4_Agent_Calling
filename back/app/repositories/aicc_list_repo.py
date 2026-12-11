@@ -70,6 +70,49 @@ def load_contacts(phones: list[str]) -> dict[str, list[dict]]:
     return result
 
 
+def load_contacts_by_subjects(subject_keys: list[str]) -> dict[str, list[dict]]:
+    """按主体批量查联系人，返回 subject_key -> [联系人行]。
+
+    行按主号码优先排序，供“选中客户导入任务”选择每个客户的主号码。
+    """
+    result: dict[str, list[dict]] = {}
+    wanted = _dedup([str(key or "").strip() for key in (subject_keys or [])])
+    if not wanted:
+        return result
+
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            for chunk in _chunks(wanted):
+                placeholders = ",".join(["%s"] * len(chunk))
+                sql = (
+                    "SELECT c.`subject_key`, c.`phone`, c.`contact_name`, "
+                    "       c.`is_primary`, c.`block_reason`, s.`subject_name` "
+                    "FROM `customer_contact` c "
+                    "LEFT JOIN `subject` s ON s.`subject_key` = c.`subject_key` "
+                    f"WHERE c.`subject_key` IN ({placeholders}) "
+                    "ORDER BY c.`is_primary` DESC, c.`id` ASC"
+                )
+                cur.execute(sql, tuple(chunk))
+                for row in cur.fetchall():
+                    key = str(row.get("subject_key") or "").strip()
+                    if not key:
+                        continue
+                    result.setdefault(key, []).append(
+                        {
+                            "subject_key": key,
+                            "phone": str(row.get("phone") or "").strip(),
+                            "contact_name": str(row.get("contact_name") or "").strip(),
+                            "is_primary": int(row.get("is_primary") or 0),
+                            "block_reason": str(row.get("block_reason") or "").strip().upper(),
+                            "subject_name": str(row.get("subject_name") or "").strip(),
+                        }
+                    )
+    finally:
+        conn.close()
+    return result
+
+
 def load_blocked_subjects(subject_keys: list[str]) -> set[str]:
     """批量查询生效中的主体级黑名单。"""
     wanted = _dedup([str(key or "").strip() for key in (subject_keys or [])])

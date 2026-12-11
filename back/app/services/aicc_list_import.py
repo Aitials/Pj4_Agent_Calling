@@ -32,6 +32,7 @@ from app.clients import tanyibot_openapi
 from app.core import cache
 from app.core.blocklist import BLOCK_REASONS
 from app.core.config import STATE_DIR
+from app.core.ids import is_subject_key
 from app.core.phone import normalize_phone
 from app.repositories import aicc_list_repo
 
@@ -43,6 +44,7 @@ HEADER_NAME = "客户名"
 ALLOWED_SUFFIXES = {".xlsx", ".xls"}
 MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_IMPORT_ROWS = 500_000
+MAX_BATCH_IMPORT = 500_000
 SUBMIT_BATCH_SIZE = 10_000
 SAMPLE_LIMIT = 20
 STATE_TTL = 24 * 3600
@@ -122,6 +124,70 @@ def _release_active(token: str) -> None:
         if _active_token == token:
             _active_token = None
             _active_at = 0.0
+
+
+def _reserve_active() -> str:
+    """预留全局唯一导入 token；同一时间只允许一个导入任务。"""
+    global _active_token, _active_at
+    with _state_lock:
+        _purge_expired_active()
+        if _active_token:
+            active = _load(_active_token)
+            if not active:
+                raise ValueError("已有名单导入任务正在启动，请稍后再试")
+            if active.get("status") in ("PARSING", "SUBMITTING"):
+                raise ValueError("已有名单导入任务正在执行，请稍后再试")
+            if active.get("status") == "WAITING_CONFIRM":
+                raise ValueError("上一条名单仍在等待确认，请先提交或取消")
+        token = uuid.uuid4().hex
+        _active_token = token
+        _active_at = time.time()
+    return token
+
+
+def _new_state(
+    token: str,
+    task_id: int,
+    task_name: str,
+    file_name: str,
+    *,
+    phase: str = "解析并匹配档案",
+    total_rows: int = 0,
+) -> dict:
+    return {
+        "token": token,
+        "task_id": int(task_id),
+        "task_name": str(task_name or "").strip(),
+        "file_name": file_name,
+        "status": "PARSING",
+        "phase": phase,
+        "counts": {
+            "total_rows": int(total_rows),
+            "valid_rows": 0,
+            "matched": 0,
+            "submitted": 0,
+            "unmatched": 0,
+            "invalid": 0,
+            "duplicate": 0,
+            "blocked": 0,
+            "multi": 0,
+        },
+        "samples": {
+            "unmatched": [],
+            "multi": [],
+            "blocked": [],
+            "invalid": [],
+        },
+        "progress": {"processed": 0, "total": 0},
+        "warnings": [],
+        "batch_ids": [],
+        "batches_total": 0,
+        "batches_done": 0,
+        "message": "",
+        "error": "",
+        "created_at": _now_text(),
+        "created_ts": time.time(),
+    }
 
 
 def _purge_expired_active() -> None:
@@ -730,8 +796,6 @@ def start_import(
     task_id: int, task_name: str, filename: str, content: bytes
 ) -> dict:
     """保存上传文件并启动后台解析；返回初始状态。"""
-    global _active_token, _active_at
-
     suffix = Path(filename or "").suffix.lower()
     if suffix not in ALLOWED_SUFFIXES:
         raise ValueError("仅支持 .xlsx / .xls 文件")
@@ -740,19 +804,7 @@ def start_import(
     if len(content) > MAX_FILE_BYTES:
         raise ValueError("文件不能超过 50MB")
 
-    with _state_lock:
-        _purge_expired_active()
-        if _active_token:
-            active = _load(_active_token)
-            if not active:
-                raise ValueError("已有名单导入任务正在启动，请稍后再试")
-            if active.get("status") in ("PARSING", "SUBMITTING"):
-                raise ValueError("已有名单导入任务正在执行，请稍后再试")
-            if active.get("status") == "WAITING_CONFIRM":
-                raise ValueError("上一条名单仍在等待确认，请先提交或取消")
-        token = uuid.uuid4().hex
-        _active_token = token
-        _active_at = time.time()
+    token = _reserve_active()
 
     try:
         IMPORT_DIR.mkdir(parents=True, exist_ok=True)
@@ -762,45 +814,151 @@ def start_import(
         _release_active(token)
         raise
 
-    state = {
-        "token": token,
-        "task_id": int(task_id),
-        "task_name": str(task_name or "").strip(),
-        "file_name": Path(filename).name,
-        "status": "PARSING",
-        "phase": "解析并匹配档案",
-        "counts": {
-            "total_rows": 0,
-            "valid_rows": 0,
-            "matched": 0,
-            "submitted": 0,
-            "unmatched": 0,
-            "invalid": 0,
-            "duplicate": 0,
-            "blocked": 0,
-            "multi": 0,
-        },
-        "samples": {
-            "unmatched": [],
-            "multi": [],
-            "blocked": [],
-            "invalid": [],
-        },
-        "progress": {"processed": 0, "total": 0},
-        "warnings": [],
-        "batch_ids": [],
-        "batches_total": 0,
-        "batches_done": 0,
-        "message": "",
-        "error": "",
-        "created_at": _now_text(),
-        "created_ts": time.time(),
-    }
+    state = _new_state(
+        token,
+        task_id,
+        task_name,
+        Path(filename).name,
+    )
 
     _save(state)
 
     threading.Thread(
         target=_run_parse, args=(token, path, suffix), daemon=True
+    ).start()
+    return copy.deepcopy(state)
+
+
+def _run_subject_import(token: str, task_id: int, subject_keys: list[str]) -> None:
+    """把勾选的客户档案按主号码导入一知任务。"""
+    try:
+        state = _load(token)
+        if state is None:
+            return
+        counts = dict(state.get("counts") or {})
+        samples = copy.deepcopy(state.get("samples") or {})
+
+        contacts_map = aicc_list_repo.load_contacts_by_subjects(subject_keys)
+        candidates: list[tuple[int, str, str, str, dict]] = []
+        for index, subject_key in enumerate(subject_keys, start=1):
+            rows = contacts_map.get(subject_key, [])
+            chosen = None
+            for row in rows:
+                if str(row.get("phone") or "").strip():
+                    chosen = row
+                    break
+            if not chosen:
+                counts["unmatched"] += 1
+                _append_sample(
+                    samples,
+                    "unmatched",
+                    {"row": index, "phone": "", "reason": "无有效号码"},
+                )
+                continue
+            phone = str(chosen.get("phone") or "").strip()
+            name = str(
+                chosen.get("subject_name") or chosen.get("contact_name") or ""
+            ).strip()
+            candidates.append((index, subject_key, phone, name, chosen))
+        counts["valid_rows"] = len(candidates)
+
+        blocked_subjects = aicc_list_repo.load_blocked_subjects(subject_keys)
+        blocked_phones = aicc_list_repo.load_blocked_phones(
+            [item[2] for item in candidates]
+        )
+
+        seen: set[str] = set()
+        with _payload_path(token).open("w", encoding="utf-8") as output:
+            for index, subject_key, phone, name, chosen in candidates:
+                reason = ""
+                if subject_key in blocked_subjects:
+                    reason = "主体黑名单"
+                elif normalize_phone(phone) in blocked_phones:
+                    reason = "号码黑名单"
+                else:
+                    contact_reason = str(chosen.get("block_reason") or "").strip().upper()
+                    if contact_reason in BLOCK_REASONS:
+                        reason = f"联系人禁拨（{contact_reason}）"
+                if reason:
+                    counts["blocked"] += 1
+                    _append_sample(
+                        samples,
+                        "blocked",
+                        {"row": index, "phone": phone, "reason": reason},
+                    )
+                    continue
+                if phone in seen:
+                    counts["duplicate"] += 1
+                    continue
+                seen.add(phone)
+
+                person: dict[str, Any] = {
+                    "phoneNumber": phone,
+                    "properties": {"subject_key": subject_key},
+                }
+                if name:
+                    person["name"] = name
+                output.write(json.dumps(person, ensure_ascii=False) + "\n")
+                counts["matched"] += 1
+
+        counts["total_rows"] = len(subject_keys)
+        _update(
+            token,
+            counts=dict(counts),
+            samples={key: list(value) for key, value in samples.items()},
+            progress={"processed": len(subject_keys), "total": len(subject_keys)},
+        )
+
+        if counts["matched"] == 0:
+            _finish(
+                token,
+                "DONE",
+                message=(
+                    f"没有可提交的客户：共 {len(subject_keys)} 个，"
+                    "全部无有效号码、命中黑名单或号码重复"
+                ),
+            )
+            return
+
+        warnings = _job_variable_warnings(int(task_id))
+        if warnings:
+            _update(token, warnings=warnings)
+        _run_submit(token, _payload_path(token))
+    except Exception as exc:  # noqa: BLE001
+        log.exception("选中客户导入失败 token=%s", token)
+        message = getattr(exc, "message", "") or str(exc)
+        _finish(token, "FAILED", error=message, message=f"导入客户失败：{message}")
+    finally:
+        state = _load(token)
+        if state and state.get("status") in ("DONE", "FAILED"):
+            _cleanup_files(token)
+            _release_active(token)
+
+
+def start_subject_import(
+    task_id: int, task_name: str, subject_keys: list[str]
+) -> dict:
+    """按选中的客户档案启动后台导入；返回初始状态。"""
+    keys = [str(key or "").strip() for key in (subject_keys or [])]
+    keys = [key for key in dict.fromkeys(keys) if is_subject_key(key)]
+    if not keys:
+        raise ValueError("请先选择有效的客户")
+
+    token = _reserve_active()
+    state = _new_state(
+        token,
+        task_id,
+        task_name,
+        f"选中客户 {len(keys)} 个",
+        phase="匹配客户档案",
+        total_rows=len(keys),
+    )
+    _save(state)
+
+    threading.Thread(
+        target=_run_subject_import,
+        args=(token, int(task_id), keys),
+        daemon=True,
     ).start()
     return copy.deepcopy(state)
 

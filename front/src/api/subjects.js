@@ -22,10 +22,38 @@ async function getJson(path, params = {}, fallback = '客户档案数据获取�
   return res.json()
 }
 
-export function fetchSubjects({ keyword = '', page = 1, size = 20, version = '' } = {}) {
+export function fetchSubjects({
+  keyword = '',
+  page = 1,
+  size = 20,
+  version = '',
+  lastIntentLevel = '',
+  bestIntentLevel = '',
+  blacklist = '',
+  callTimesMin = '',
+  callTimesMax = '',
+  lastCallStart = '',
+  lastCallEnd = '',
+  createdStart = '',
+  createdEnd = ''
+} = {}) {
   return getJson(
     '/api/subjects',
-    { keyword, page, size, version },
+    {
+      keyword,
+      page,
+      size,
+      version,
+      last_intent_level: lastIntentLevel,
+      best_intent_level: bestIntentLevel,
+      blacklist,
+      call_times_min: callTimesMin,
+      call_times_max: callTimesMax,
+      last_call_start: lastCallStart,
+      last_call_end: lastCallEnd,
+      created_start: createdStart,
+      created_end: createdEnd
+    },
     '客户档案列表获取失败'
   )
 }
