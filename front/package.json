@@ -11,7 +11,8 @@
   "dependencies": {
     "@arco-design/web-vue": "^2.59.0",
     "echarts": "^6.1.0",
-    "vue": "^3.5.13"
+    "vue": "^3.5.13",
+    "vue-router": "4.6.5"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^5.2.1",

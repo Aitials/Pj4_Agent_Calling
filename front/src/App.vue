@@ -1,62 +1,100 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { IconCustomerService } from '@arco-design/web-vue/es/icon'
 import AppHeader from './components/AppHeader.vue'
 import AppSidebar from './components/AppSidebar.vue'
 import AppWatermark from './components/AppWatermark.vue'
-import DashboardHome from './views/DashboardHome.vue'
-import BillingHome from './views/BillingHome.vue'
-import TokenUsage from './views/TokenUsage.vue'
-import CallTasks from './views/CallTasks.vue'
-import CallStats from './views/CallStats.vue'
-import CallHistory from './views/CallHistory.vue'
-import CustomerProfile from './views/CustomerProfile.vue'
-import FieldManage from './views/FieldManage.vue'
-import ImportData from './views/ImportData.vue'
+import { MEMORY_KEY, MENU_PATH, MODULE_DEFAULT, VALID_PATHS } from './router'
 
-const activeModule = ref('call-center')
-const menuState = ref({
-  'call-center': 'home',
-  customer: 'customer-profile',
-  fields: 'field-manage'
-})
+const route = useRoute()
+const router = useRouter()
 
+const mainRef = ref(null)
+
+/** 占位菜单（席位 / 商机 / 机器人 / 设置）的高亮，不产生 URL */
+const pendingPlaceholder = ref('')
+
+/** 读模块记忆：非法路径一律丢弃，避免旧 key 把用户带到 404 */
+function readMemory() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(MEMORY_KEY) || '{}')
+    const safe = {}
+    if (raw && typeof raw === 'object') {
+      for (const [mod, path] of Object.entries(raw)) {
+        if (VALID_PATHS.has(path)) safe[mod] = path
+      }
+    }
+    return safe
+  } catch {
+    return {}
+  }
+}
+
+const lastPath = ref(readMemory())
+
+/** 一级模块：唯一来源是当前路由 */
+const activeModule = computed(() => route.meta.module || 'call-center')
+
+/**
+ * 二级菜单：get 由路由派生（占位时用 pendingPlaceholder 覆盖），
+ * set 负责把点击翻译成路由跳转，AppSidebar 的 v-model 无需改动。
+ */
 const activeMenu = computed({
-  get: () => menuState.value[activeModule.value] || '',
-  set: (value) => {
-    menuState.value[activeModule.value] = value
+  get: () => pendingPlaceholder.value || route.meta.menu || '',
+  set: (key) => {
+    const target = MENU_PATH.get(`${activeModule.value}:${key}`)
+    if (target) {
+      pendingPlaceholder.value = ''
+      router.push(target)
+    } else {
+      pendingPlaceholder.value = key
+    }
   }
 })
 
-const callCenterViews = {
-  home: DashboardHome,
-  billing: BillingHome,
-  'token-usage': TokenUsage,
-  'call-task': CallTasks,
-  'call-stats': CallStats,
-  history: CallHistory
-}
-const currentCallCenterView = computed(
-  () => callCenterViews[activeMenu.value] || null
+/** 顶部模块切换：回该模块上次访问的子页 */
+const headerModule = computed({
+  get: () => activeModule.value,
+  set: (mod) => {
+    if (mod === activeModule.value) return
+    pendingPlaceholder.value = ''
+    const target =
+      lastPath.value[mod] || MODULE_DEFAULT[mod] || MODULE_DEFAULT['call-center']
+    router.push(target)
+  }
+})
+
+watch(
+  () => route.fullPath,
+  (path) => {
+    // 统一在此清理占位态，避免出现「高亮 A、URL 是 B」的漂移
+    pendingPlaceholder.value = ''
+
+    const mod = route.meta.module
+    if (mod) {
+      lastPath.value = { ...lastPath.value, [mod]: path }
+      try {
+        localStorage.setItem(MEMORY_KEY, JSON.stringify(lastPath.value))
+      } catch {
+        /* 隐私模式等场景写不进去，忽略即可 */
+      }
+    }
+
+    // .app-main 是滚动容器（不是 window），scrollBehavior 对它无效，需手动回顶
+    nextTick(() => mainRef.value?.scrollTo({ top: 0 }))
+  }
 )
 </script>
 
 <template>
   <div class="app">
-    <AppHeader v-model:active-module="activeModule" />
+    <AppHeader v-model:active-module="headerModule" />
     <div class="app-body">
       <AppSidebar :module="activeModule" v-model="activeMenu" />
-      <main class="app-main">
-        <CustomerProfile v-if="activeModule === 'customer'" />
-        <template v-else-if="activeModule === 'fields'">
-          <ImportData v-if="activeMenu === 'data-import'" />
-          <FieldManage v-else />
-        </template>
-        <component
-          :is="currentCallCenterView"
-          v-else-if="activeModule === 'call-center' && currentCallCenterView"
-        />
-        <div v-else class="card placeholder">该模块尚未接入</div>
+      <main ref="mainRef" class="app-main">
+        <div v-if="pendingPlaceholder" class="card placeholder">该模块尚未接入</div>
+        <router-view v-else />
       </main>
     </div>
     <button class="help-fab" title="在线帮助">
