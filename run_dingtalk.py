@@ -27,7 +27,7 @@ log = logging.getLogger("run_dingtalk")
 
 
 def main() -> None:
-    setup_logging()
+    setup_logging("dingtalk")
 
     register_builtin_adapters()
     try:

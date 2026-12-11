@@ -11,16 +11,20 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 
 from app.api.routers import (
     billing,
+    call_history,
     call_stats,
     call_tasks,
     dashboard,
     imports,
+    logs,
     model_config,
     profile_field,
     subjects,
@@ -75,8 +79,19 @@ app.include_router(call_stats.router)
 app.include_router(subjects.router)
 app.include_router(profile_field.router)
 app.include_router(imports.router)
+app.include_router(call_history.router)
+app.include_router(logs.router)
 
 
 @app.get("/api/health")
 def health() -> dict:
     return {"status": "ok"}
+
+
+_LOGVIEW_HTML = Path(__file__).with_name("logview.html")
+
+
+@app.get("/logs", response_class=HTMLResponse, include_in_schema=False)
+def logview() -> HTMLResponse:
+    """独立日志查看页：不进现有前端，输入路径即可访问。"""
+    return HTMLResponse(_LOGVIEW_HTML.read_text(encoding="utf-8"))

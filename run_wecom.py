@@ -26,7 +26,7 @@ log = logging.getLogger("run_wecom")
 
 
 def main() -> None:
-    setup_logging()
+    setup_logging("wecom")
 
     register_builtin_adapters()
     try:

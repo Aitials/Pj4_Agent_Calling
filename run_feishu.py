@@ -28,7 +28,7 @@ log = logging.getLogger("run")
 
 
 def main() -> None:
-    setup_logging()
+    setup_logging("feishu")
 
     register_builtin_adapters()
     try:

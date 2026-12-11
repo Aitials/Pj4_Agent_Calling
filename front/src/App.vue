@@ -9,6 +9,7 @@ import BillingHome from './views/BillingHome.vue'
 import TokenUsage from './views/TokenUsage.vue'
 import CallTasks from './views/CallTasks.vue'
 import CallStats from './views/CallStats.vue'
+import CallHistory from './views/CallHistory.vue'
 import CustomerProfile from './views/CustomerProfile.vue'
 import FieldManage from './views/FieldManage.vue'
 import ImportData from './views/ImportData.vue'
@@ -32,7 +33,8 @@ const callCenterViews = {
   billing: BillingHome,
   'token-usage': TokenUsage,
   'call-task': CallTasks,
-  'call-stats': CallStats
+  'call-stats': CallStats,
+  history: CallHistory
 }
 const currentCallCenterView = computed(
   () => callCenterViews[activeMenu.value] || null

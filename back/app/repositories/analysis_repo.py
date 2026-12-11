@@ -183,6 +183,50 @@ def get_by_id(analysis_id: int) -> dict | None:
         conn.close()
 
 
+def list_versions(record_id: str) -> list[dict]:
+    """列出某通通话的全部分析版本，新版本在前。"""
+    key = str(record_id or "").strip()
+    if not key:
+        return []
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT `version`, `analyzed_at` FROM `agent_analysis` "
+                "WHERE `record_id` = %s ORDER BY `version` DESC",
+                (key,),
+            )
+            return list(cur.fetchall())
+    finally:
+        conn.close()
+
+
+def get_report(record_id: str, version: int | None = None) -> dict | None:
+    """取某通通话的分析报告；不传版本时取最新，JSON 字段已反序列化。"""
+    key = str(record_id or "").strip()
+    if not key:
+        return None
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            if version:
+                cur.execute(
+                    "SELECT * FROM `agent_analysis` "
+                    "WHERE `record_id` = %s AND `version` = %s LIMIT 1",
+                    (key, int(version)),
+                )
+            else:
+                cur.execute(
+                    "SELECT * FROM `agent_analysis` WHERE `record_id` = %s "
+                    "ORDER BY `version` DESC LIMIT 1",
+                    (key,),
+                )
+            row = cur.fetchone()
+    finally:
+        conn.close()
+    return _decode_json_fields(row) if row else None
+
+
 _LIST_COLUMNS = (
     "id",
     "lead_brief_id",

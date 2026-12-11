@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from functools import partial
+from logging.handlers import RotatingFileHandler
 
 from app.agents.base_agent import BaseAgent
 from app.channels.base import Channel, IncomingMessage
-from app.core.config import Settings
+from app.core.config import STATE_DIR, Settings
 from app.repositories import memory
 from app.services import llm_usage_service
 
@@ -18,9 +19,27 @@ _AGENT: BaseAgent | None = None
 _LOCKS: dict[str, asyncio.Lock] = {}
 
 
-def setup_logging() -> None:
+def setup_logging(channel: str = "") -> None:
+    """配置根日志：终端 + 按渠道分文件，文件轮转避免无限增长。"""
+    log_dir = STATE_DIR / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    safe_channel = "".join(
+        ch for ch in str(channel or "unknown").lower()
+        if ch.isalnum() or ch in ("-", "_")
+    ) or "unknown"
+    handlers = [
+        logging.StreamHandler(),
+        RotatingFileHandler(
+            log_dir / f"channel_{safe_channel}.log",
+            maxBytes=5 * 1024 * 1024,
+            backupCount=3,
+            encoding="utf-8",
+        ),
+    ]
     logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+        handlers=handlers,
     )
     # httpx 每次请求都会打 INFO，长连接下过于嘈杂
     logging.getLogger("httpx").setLevel(logging.WARNING)

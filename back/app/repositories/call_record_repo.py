@@ -224,6 +224,175 @@ def list_subject_calls(subject_key: str, page: int = 1, size: int = 20) -> dict:
     return {"items": items, "total": total, "page": page, "size": size}
 
 
+_SEARCH_COLUMNS = (
+    "record_id",
+    "customer_name",
+    "customer_phone",
+    "local_job_no",
+    "provider_job_id",
+    "call_time",
+    "duration",
+    "call_status",
+    "status_raw",
+    "supplier_level",
+    "intent_level_tag_id",
+    "intent_level_code",
+    "hangup_by",
+    "chat_round",
+    "last_message",
+    "subject_key",
+    "subject_link_status",
+)
+
+_DETAIL_COLUMNS = (
+    "record_id",
+    "subject_key",
+    "subject_link_status",
+    "subject_link_note",
+    "customer_name",
+    "customer_phone",
+    "local_job_no",
+    "provider_job_id",
+    "call_time",
+    "duration",
+    "call_status",
+    "status_raw",
+    "supplier_level",
+    "intent_level_tag_id",
+    "intent_level_code",
+    "hangup_by",
+    "chat_round",
+    "ring_duration",
+    "analysis_basis",
+    "customer_concern",
+    "record_url",
+    "record_expire_at",
+    "asr_transcript",
+    "first_message",
+    "last_message",
+    "created_at",
+)
+
+
+def _escape_like(text: str) -> str:
+    return (
+        str(text or "")
+        .replace("\\", "\\\\")
+        .replace("%", "\\%")
+        .replace("_", "\\_")
+    )
+
+
+def search_call_records(
+    *,
+    record_id: str = "",
+    phone: str = "",
+    customer_name: str = "",
+    local_job_no: str = "",
+    call_status: str = "",
+    supplier_level: str = "",
+    start_time: str = "",
+    end_time: str = "",
+    min_duration=None,
+    max_duration=None,
+    page: int = 1,
+    size: int = 20,
+) -> dict:
+    """联系历史：按本地 call_record 分页查询，附带是否已有 AI 分析。"""
+    page = max(1, int(page or 1))
+    size = max(1, min(int(size or 20), 100))
+    conditions: list[str] = []
+    params: list = []
+
+    if record_id:
+        conditions.append("c.`record_id` = %s")
+        params.append(str(record_id).strip())
+    if phone:
+        compact = normalize_phone(phone)
+        conditions.append(
+            "(c.`customer_phone` = %s OR "
+            "REPLACE(REPLACE(REPLACE(c.`customer_phone`, '-', ''), ' ', ''), '　', '') = %s)"
+        )
+        params.extend([str(phone).strip(), compact or str(phone).strip()])
+    if customer_name:
+        conditions.append("c.`customer_name` LIKE %s")
+        params.append(f"%{_escape_like(customer_name)}%")
+    if local_job_no:
+        conditions.append("c.`local_job_no` = %s")
+        params.append(str(local_job_no).strip())
+    if call_status:
+        conditions.append("c.`call_status` = %s")
+        params.append(str(call_status).strip())
+    if supplier_level:
+        conditions.append("c.`supplier_level` LIKE %s")
+        params.append(f"%{_escape_like(supplier_level)}%")
+    if start_time:
+        conditions.append("c.`call_time` >= %s")
+        params.append(str(start_time).strip())
+    if end_time:
+        conditions.append("c.`call_time` < DATE_ADD(%s, INTERVAL 1 DAY)")
+        params.append(str(end_time).strip())
+    if min_duration not in (None, ""):
+        conditions.append("c.`duration` >= %s")
+        params.append(max(0, int(min_duration)))
+    if max_duration not in (None, ""):
+        conditions.append("c.`duration` <= %s")
+        params.append(max(0, int(max_duration)))
+
+    where_sql = " WHERE " + " AND ".join(conditions) if conditions else ""
+
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(f"SELECT COUNT(*) AS total FROM `call_record` c{where_sql}", tuple(params))
+            row = cur.fetchone()
+            total = int(row.get("total") or 0) if row else 0
+            if total == 0:
+                return {"items": [], "total": 0, "page": page, "size": size}
+
+            columns = ", ".join(f"c.`{name}`" for name in _SEARCH_COLUMNS)
+            cur.execute(
+                f"SELECT {columns}, "
+                "  EXISTS("
+                "    SELECT 1 FROM `agent_analysis` a WHERE a.`record_id` = c.`record_id`"
+                "  ) AS `has_analysis` "
+                f"FROM `call_record` c{where_sql} "
+                "ORDER BY c.`call_time` DESC, c.`id` DESC LIMIT %s OFFSET %s",
+                (*params, size, (page - 1) * size),
+            )
+            items = list(cur.fetchall())
+    except pymysql.MySQLError as exc:
+        log.warning("查询联系历史失败：%s", exc)
+        return {"items": [], "total": 0, "page": page, "size": size}
+    finally:
+        conn.close()
+
+    for item in items:
+        item["has_analysis"] = 1 if item.get("has_analysis") else 0
+    return {"items": items, "total": total, "page": page, "size": size}
+
+
+def get_call_record_detail(record_id: str) -> dict | None:
+    """按记录 ID 取联系历史详情（含转写，排除原始报文等大字段）。"""
+    key = str(record_id or "").strip()
+    if not key:
+        return None
+    columns = ", ".join(f"`{name}`" for name in _DETAIL_COLUMNS)
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"SELECT {columns} FROM `call_record` WHERE `record_id` = %s LIMIT 1",
+                (key,),
+            )
+            return cur.fetchone()
+    except pymysql.MySQLError as exc:
+        log.warning("查询通话详情失败 record_id=%s：%s", key, exc)
+        return None
+    finally:
+        conn.close()
+
+
 def _serialize(column: str, value: Any) -> Any:
     if column in _JSON_COLUMNS:
         if value is None:

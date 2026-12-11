@@ -22,6 +22,7 @@ from test import (
     test_api_subjects,
     test_architecture,
     test_blacklist_guard,
+    test_call_history_api,
     test_channels,
     test_customer_profile_text,
     test_db,
@@ -65,6 +66,7 @@ SUITES: dict[str, list[type[unittest.TestCase]]] = {
         test_import_service.ConvertTest,
         test_import_service.EvaluateTest,
         test_import_service.ExecuteTest,
+        test_call_history_api.CallHistoryApiTest,
     ],
     "db": [
         test_db.DbSchemaTest,

@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>运行日志</title>
+<style>
+  :root {
+    --bg: #1e1f22;
+    --panel: #26282c;
+    --border: #3a3d43;
+    --text: #d7dae0;
+    --muted: #8b909a;
+    --info: #7ec2ff;
+    --warn: #ffc866;
+    --error: #ff7b72;
+    --debug: #9aa0aa;
+    --accent: #4c8bf5;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.6 "Consolas", "Courier New", "Microsoft YaHei", monospace;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    flex: none;
+    padding: 10px 14px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+  }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; font-weight: 600; }
+  header label { color: var(--muted); font-size: 12px; }
+  select, input, button {
+    font: inherit;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 4px 8px;
+  }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  .status { margin-left: auto; color: var(--muted); font-size: 12px; }
+  .status.live { color: #7ee787; }
+  .status.off { color: var(--error); }
+  #log {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 10px 14px;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .line { padding: 1px 0; }
+  .level-INFO { color: var(--info); }
+  .level-WARNING { color: var(--warn); }
+  .level-ERROR, .level-CRITICAL { color: var(--error); }
+  .level-DEBUG { color: var(--debug); }
+  .empty { color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>运行日志</h1>
+  <label>文件</label>
+  <select id="file"></select>
+  <label>级别</label>
+  <select id="level">
+    <option value="ALL">全部</option>
+    <option value="INFO">INFO 及以上</option>
+    <option value="WARNING">WARNING 及以上</option>
+    <option value="ERROR">ERROR</option>
+  </select>
+  <label>关键字</label>
+  <input id="keyword" type="text" placeholder="过滤关键字" size="14" />
+  <label><input id="autoscroll" type="checkbox" checked /> 自动滚动</label>
+  <button id="pause">暂停</button>
+  <button id="clear">清空</button>
+  <span id="status" class="status">未连接</span>
+</header>
+<div id="log"></div>
+
+<script>
+(function () {
+  const fileSel = document.getElementById('file');
+  const levelSel = document.getElementById('level');
+  const keywordInput = document.getElementById('keyword');
+  const autoscroll = document.getElementById('autoscroll');
+  const pauseBtn = document.getElementById('pause');
+  const clearBtn = document.getElementById('clear');
+  const statusEl = document.getElementById('status');
+  const logEl = document.getElementById('log');
+
+  const LEVEL_ORDER = { DEBUG: 10, INFO: 20, WARNING: 30, ERROR: 40, CRITICAL: 50 };
+  const MAX_LINES = 5000;
+
+  let allLines = [];
+  let source = null;
+  let paused = false;
+  let lastOffset = -1;
+  let activeFile = '';
+
+  function levelOf(text) {
+    const m = /\b(DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL)\b/.exec(text);
+    if (!m) return 'INFO';
+    return m[1] === 'WARN' ? 'WARNING' : m[1];
+  }
+
+  function passFilter(item) {
+    const min = LEVEL_ORDER[levelSel.value] || 0;
+    if (LEVEL_ORDER[item.level] < min) return false;
+    const kw = keywordInput.value.trim().toLowerCase();
+    return !kw || item.text.toLowerCase().indexOf(kw) >= 0;
+  }
+
+  function render() {
+    const frag = document.createDocumentFragment();
+    const shown = allLines.filter(passFilter);
+    if (!shown.length) {
+      const div = document.createElement('div');
+      div.className = 'empty';
+      div.textContent = '（无匹配日志）';
+      frag.appendChild(div);
+    } else {
+      for (const item of shown) {
+        const div = document.createElement('div');
+        div.className = 'line level-' + item.level;
+        div.textContent = item.text;
+        frag.appendChild(div);
+      }
+    }
+    logEl.replaceChildren(frag);
+    if (autoscroll.checked) logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function addLine(text, offset) {
+    if (paused) return;
+    if (typeof offset === 'number' && offset <= lastOffset) return;
+    if (typeof offset === 'number') lastOffset = offset;
+    allLines.push({ text: text, level: levelOf(text) });
+    if (allLines.length > MAX_LINES) allLines.splice(0, allLines.length - MAX_LINES);
+    render();
+  }
+
+  function setStatus(text, cls) {
+    statusEl.textContent = text;
+    statusEl.className = 'status' + (cls ? ' ' + cls : '');
+  }
+
+  function closeStream() {
+    if (source) {
+      source.close();
+      source = null;
+    }
+  }
+
+  function openStream(file, offset) {
+    closeStream();
+    setStatus('连接中…', '');
+    source = new EventSource(
+      '/api/logs/stream?file=' + encodeURIComponent(file) + '&offset=' + offset
+    );
+    source.onopen = function () { setStatus('实时连接', 'live'); };
+    source.onmessage = function (event) {
+      try {
+        const data = JSON.parse(event.data);
+        addLine(data.line, data.offset);
+      } catch (e) {
+        addLine(event.data);
+      }
+    };
+    source.onerror = function () { setStatus('连接断开，重试中…', 'off'); };
+  }
+
+  async function loadFile(file) {
+    activeFile = file;
+    allLines = [];
+    lastOffset = -1;
+    render();
+    try {
+      const resp = await fetch(
+        '/api/logs/tail?file=' + encodeURIComponent(file) + '&lines=300'
+      );
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const data = await resp.json();
+      for (const line of data.lines || []) addLine(line);
+      openStream(file, data.offset || 0);
+    } catch (e) {
+      setStatus('加载失败：' + e.message, 'off');
+    }
+  }
+
+  async function loadFiles() {
+    const resp = await fetch('/api/logs/files');
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const data = await resp.json();
+    const items = data.items || [];
+    fileSel.replaceChildren();
+    for (const item of items) {
+      const opt = document.createElement('option');
+      opt.value = item.name;
+      opt.textContent = item.label + ' · ' + item.name + (item.exists ? '' : '（暂无文件）');
+      fileSel.appendChild(opt);
+    }
+    if (items.length) await loadFile(items[0].name);
+    else setStatus('暂无日志文件', 'off');
+  }
+
+  fileSel.addEventListener('change', function () { loadFile(fileSel.value); });
+  levelSel.addEventListener('change', render);
+  keywordInput.addEventListener('input', render);
+  pauseBtn.addEventListener('click', function () {
+    paused = !paused;
+    pauseBtn.textContent = paused ? '继续' : '暂停';
+    setStatus(paused ? '已暂停' : '实时连接', paused ? '' : 'live');
+  });
+  clearBtn.addEventListener('click', function () {
+    allLines = [];
+    render();
+  });
+
+  loadFiles().catch(function (e) { setStatus('初始化失败：' + e.message, 'off'); });
+})();
+</script>
+</body>
+</html>
