@@ -28,6 +28,7 @@ from app.api.routers import (
     logs,
     model_config,
     profile_field,
+    settings,
     subjects,
     token_balance,
     token_usage,
@@ -87,6 +88,7 @@ app.include_router(profile_field.router)
 app.include_router(imports.router)
 app.include_router(call_history.router)
 app.include_router(logs.router)
+app.include_router(settings.router)
 
 
 @app.get("/api/health")

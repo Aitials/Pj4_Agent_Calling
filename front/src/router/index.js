@@ -5,6 +5,7 @@ import TokenUsage from '../views/TokenUsage.vue'
 import CallTasks from '../views/CallTasks.vue'
 import CallStats from '../views/CallStats.vue'
 import CallHistory from '../views/CallHistory.vue'
+import Settings from '../views/Settings.vue'
 import CustomerProfile from '../views/CustomerProfile.vue'
 import FieldManage from '../views/FieldManage.vue'
 import ImportData from '../views/ImportData.vue'
@@ -29,6 +30,7 @@ export const routes = [
   { path: '/call-center/call-stats', component: CallStats, meta: { module: 'call-center', menu: 'call-stats' } },
   { path: '/call-center/billing', component: BillingHome, meta: { module: 'call-center', menu: 'billing' } },
   { path: '/call-center/token-usage', component: TokenUsage, meta: { module: 'call-center', menu: 'token-usage' } },
+  { path: '/call-center/settings', component: Settings, meta: { module: 'call-center', menu: 'settings' } },
 
   // ---------------- 客户档案 ----------------
   { path: '/customer/profile', component: CustomerProfile, meta: { module: 'customer', menu: 'customer-profile' } },
