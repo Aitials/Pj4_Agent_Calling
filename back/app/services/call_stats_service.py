@@ -32,8 +32,8 @@ TASK_AUTH_BODY = {
     "systemType": SYSTEM_TYPE,
 }
 
-# 截图里的 15 个指标，来源字段与类型（count/rate/duration）
-METRICS: tuple[tuple[str, str, str], ...] = (
+# 基础指标，来源字段与类型（count/rate/duration）
+BASE_METRICS: tuple[tuple[str, str, str], ...] = (
     ("outbound_total", "callTaskCompleted", "count"),
     ("answered_total", "answeredCall", "count"),
     ("answer_rate", "answeredTaskRate", "rate"),
@@ -45,10 +45,38 @@ METRICS: tuple[tuple[str, str, str], ...] = (
     ("hangup_rate", "chatRoundIsOneRate", "rate"),
     ("valid_number_total", "availableNumberCount", "count"),
     ("valid_number_rate", "availableNumberRate", "rate"),
+)
+
+# 意向分层指标：A/B 类直接取字段，D 类取自 customisedIntentInfoBO
+INTENT_METRICS: tuple[tuple[str, str, str], ...] = (
+    ("ab_total", "abCount", "count"),
+    ("ab_rate", "abRate", "rate"),
+    ("d_total", "", "count"),
+    ("d_rate", "", "rate"),
+)
+
+SMS_METRICS: tuple[tuple[str, str, str], ...] = (
     ("sms_sent_total", "smsSendSuccCount", "count"),
     ("sms_sent_rate", "smsSendSuccRate", "rate"),
     ("sms_received_total", "smsSendRecvCount", "count"),
     ("sms_received_rate", "smsSendRecvRate", "rate"),
+)
+
+# 通话状态与对话轮次的图表维度
+STATUS_FIELDS: tuple[tuple[str, str], ...] = (
+    ("vacantNumberCount", "空号"),
+    ("outOfServiceCount", "停机"),
+    ("powerOffCount", "关机"),
+    ("busyCount", "忙线"),
+    ("noAnswerCount", "无应答"),
+    ("refusedCount", "拒绝接听"),
+    ("canNotConnectCount", "无法接通"),
+)
+
+CHAT_ROUND_FIELDS: tuple[tuple[str, str], ...] = (
+    ("chatRoundIsOne", "1轮"),
+    ("answeredCallSecond", "2轮"),
+    ("answeredCallMore", "3轮及以上"),
 )
 
 
@@ -66,9 +94,43 @@ def _to_rate(value: Any) -> float:
         return 0.0
 
 
-def _metric_values(row: dict) -> dict:
+def _view_metrics(view: str) -> tuple[tuple[str, str, str], ...]:
+    """按视图返回指标列：任务视图带意向分层+短信，话术视图带意向分层但不带过滤比例、短信。"""
+    if view == "task":
+        return BASE_METRICS + INTENT_METRICS + SMS_METRICS
+    if view == "script":
+        return (
+            tuple(item for item in BASE_METRICS if item[0] != "filter_rate")
+            + INTENT_METRICS
+        )
+    return BASE_METRICS + SMS_METRICS
+
+
+def _d_level_values(row: Any) -> tuple[int, float]:
+    """D 类总量与占比：groupNameIndexMap 里找 D 组的下标，再取对应计数。"""
+    box = row.get("customisedIntentInfoBO") if isinstance(row, dict) else None
+    if not isinstance(box, dict):
+        return 0, 0.0
+    name_map = box.get("groupNameIndexMap") or {}
+    index = next(
+        (key for key, name in name_map.items() if str(name).upper().startswith("D")),
+        "1",
+    )
+    counts = box.get("customisedIntentMap") or {}
+    rates = box.get("customisedIntentRateMap") or {}
+    return _to_int(counts.get(str(index))), _to_rate(rates.get(str(index)))
+
+
+def _metric_values(row: Any, view: str = "date") -> dict:
+    d_total, d_rate = _d_level_values(row)
     result = {}
-    for key, source, kind in METRICS:
+    for key, source, kind in _view_metrics(view):
+        if key == "d_total":
+            result[key] = d_total
+            continue
+        if key == "d_rate":
+            result[key] = d_rate
+            continue
         value = row.get(source) if isinstance(row, dict) else None
         result[key] = _to_rate(value) if kind == "rate" else _to_int(value)
     return result
@@ -79,6 +141,13 @@ def _parse_date(raw: str, default: date) -> date:
     if not text:
         return default
     return datetime.strptime(text, DATE_FMT).date()
+
+
+def _short_date(raw: Any) -> str:
+    """一知返回 2026/12/08，图表横轴统一成 12/08。"""
+    text = str(raw or "").replace("-", "/")
+    parts = text.split("/")
+    return f"{parts[1]}/{parts[2]}" if len(parts) == 3 else text
 
 
 def _resolve_range(start: str, end: str) -> tuple[date, date]:
@@ -110,20 +179,16 @@ def _normalize_row(row: dict, view: str) -> dict:
         "task_name": row.get("taskName") or "",
         "task_id": row.get("taskId") or "",
         "dialog_flow_name": row.get("dialogFlowName") or "",
-        **_metric_values(row),
+        **_metric_values(row, view),
     }
 
 
-def _normalize_total(row: dict) -> dict:
+def _normalize_total(row: dict, view: str) -> dict:
     return {
         "label": "总计",
         "task_name": "总计",
-        **_metric_values(row if isinstance(row, dict) else {}),
+        **_metric_values(row if isinstance(row, dict) else {}, view),
     }
-
-
-def _empty_total() -> dict:
-    return _normalize_total({})
 
 
 def _response(
@@ -150,7 +215,7 @@ def _response(
         "start": start.strftime(DATE_FMT),
         "end": end.strftime(DATE_FMT),
         "rows": rows,
-        "total": _normalize_total(total_raw),
+        "total": _normalize_total(total_raw, view),
         "page": page,
         "size": size,
         "total_count": total_count,
@@ -276,7 +341,7 @@ def load_summary(
         page, size = 1, 20
 
     key = (
-        f"callstats:v1:{view}:{dimension}:{start}:{end}:"
+        f"callstats:v2:{view}:{dimension}:{start}:{end}:"
         f"{task_id}:{plan_id}:{page}:{size}"
     )
     if refresh:
@@ -320,6 +385,93 @@ def load_summary(
         data = {}
     data["cached"] = hit
     return data
+
+
+def load_charts(
+    dimension: str = "customer",
+    start_date: str = "",
+    end_date: str = "",
+    task_id: str = "",
+    plan_id: str = "",
+    refresh: bool = False,
+) -> dict:
+    """通话数据统计的图表数据：一次拉日期明细，在服务端聚合成 5 张图。"""
+    dimension = dimension if dimension in DIMENSIONS else "customer"
+    global_param = DIMENSIONS[dimension]
+    start, end = _resolve_range(start_date, end_date)
+    task_id = (task_id or "").strip()
+    plan_id = (plan_id or "").strip()
+
+    key = f"callstats:v3:charts:{dimension}:{start}:{end}:{task_id}:{plan_id}"
+    if refresh:
+        cache.delete(key)
+
+    def loader() -> dict:
+        params = {
+            **_base_params(start, end, global_param),
+            "statsDim": "STATS_CALL_JOB",
+            "order": "false",
+            **_filter_params(task_id, plan_id),
+        }
+        raw = tanyibot.get("/apiEngine/callStats/callStatsInfo", params=params) or {}
+        rows = raw.get("statsTable") if isinstance(raw, dict) else []
+        return _build_charts(rows or [], dimension, start, end)
+
+    data, hit = cache.get_or_load(key, loader, CALL_STATS_TTL)
+    if not isinstance(data, dict):
+        data = {}
+    data["cached"] = hit
+    return data
+
+
+def _build_charts(rows: list, dimension: str, start: date, end: date) -> dict:
+    rows = [item for item in rows if isinstance(item, dict)]
+    # 一知按日期倒序返回，图表横轴需要正序
+    rows.sort(key=lambda item: str(item.get("date") or ""))
+    dates = [_short_date(item.get("date")) for item in rows]
+    return {
+        "dimension": dimension,
+        "unit": "位" if dimension == "customer" else "通",
+        "start": start.strftime(DATE_FMT),
+        "end": end.strftime(DATE_FMT),
+        "charts": {
+            "outbound": {
+                "dates": dates,
+                "series": [
+                    {"name": "外呼总量", "data": [_to_int(i.get("callTaskCompleted")) for i in rows]},
+                    {"name": "接听总量", "data": [_to_int(i.get("answeredCall")) for i in rows]},
+                ],
+            },
+            "answer_rate": {
+                "dates": dates,
+                "data": [_to_rate(i.get("answeredTaskRate")) for i in rows],
+            },
+            "duration": {
+                "dates": dates,
+                "total": [_to_int(i.get("chatTime")) for i in rows],
+                "average": [_to_rate(i.get("averageChatTime")) for i in rows],
+            },
+            "call_status": {
+                "items": [
+                    {
+                        "name": label,
+                        "value": sum(_to_int(i.get(key)) for i in rows),
+                    }
+                    for key, label in STATUS_FIELDS
+                ]
+            },
+            "chat_round": {
+                "items": [
+                    {
+                        "name": label,
+                        "value": sum(_to_int(i.get(key)) for i in rows),
+                    }
+                    for key, label in CHAT_ROUND_FIELDS
+                ]
+            },
+        },
+        "fetched_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
 
 
 def _safe_options(key: str, loader) -> list[dict]:

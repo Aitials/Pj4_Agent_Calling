@@ -56,3 +56,23 @@ def summary(
 @router.get("/options")
 def options(keyword: str = "") -> dict:
     return _call(call_stats_service.load_options, keyword=keyword)
+
+
+@router.get("/charts")
+def charts(
+    dimension: str = "customer",
+    start_date: str = "",
+    end_date: str = "",
+    task_id: str = "",
+    plan_id: str = "",
+    refresh: int = 0,
+) -> dict:
+    return _call(
+        call_stats_service.load_charts,
+        dimension=dimension,
+        start_date=start_date,
+        end_date=end_date,
+        task_id=task_id,
+        plan_id=plan_id,
+        refresh=bool(refresh),
+    )

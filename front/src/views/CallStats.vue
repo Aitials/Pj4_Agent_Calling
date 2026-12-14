@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { IconSettings } from '@arco-design/web-vue/es/icon'
-import EmptyBlock from '../components/EmptyBlock.vue'
+import CallStatsCharts from '../components/CallStatsCharts.vue'
 import { fetchCallStatsOptions, fetchCallStatsSummary } from '../api/callStats'
 
 const pad = (n) => String(n).padStart(2, '0')
@@ -43,7 +43,7 @@ const planOptions = computed(() => [
   ...plans.value.map((item) => ({ value: item.id, label: item.name }))
 ])
 
-const METRICS = [
+const BASE_METRICS = [
   { key: 'outbound_total', label: '外呼总量', kind: 'count' },
   { key: 'answered_total', label: '接听总量', kind: 'count' },
   { key: 'answer_rate', label: '总接听率', kind: 'rate' },
@@ -52,14 +52,33 @@ const METRICS = [
   { key: 'total_duration', label: '总通话时长', kind: 'duration' },
   { key: 'avg_duration', label: '平均通话时长', kind: 'duration' },
   { key: 'hangup_total', label: '挂机总量', kind: 'count' },
-  { key: 'hangup_rate', label: '挂机率', kind: 'rate' },
+  { key: 'hangup_rate', label: '总挂机率', kind: 'rate' },
   { key: 'valid_number_total', label: '有效号码量', kind: 'count' },
-  { key: 'valid_number_rate', label: '有效号码占比', kind: 'rate' },
+  { key: 'valid_number_rate', label: '有效号码占比', kind: 'rate' }
+]
+
+const INTENT_METRICS = [
+  { key: 'ab_total', label: 'A/B类总量', kind: 'count' },
+  { key: 'ab_rate', label: 'A/B类占比', kind: 'rate' },
+  { key: 'd_total', label: 'D类总量', kind: 'count' },
+  { key: 'd_rate', label: 'D类占比', kind: 'rate' }
+]
+
+const SMS_METRICS = [
   { key: 'sms_sent_total', label: '短信发送成功总量', kind: 'count' },
   { key: 'sms_sent_rate', label: '短信发送成功率', kind: 'rate' },
   { key: 'sms_received_total', label: '短信接收成功总量', kind: 'count' },
   { key: 'sms_received_rate', label: '短信接收成功率', kind: 'rate' }
 ]
+
+// 与一知页面一致：按任务带 A/B、D 类与短信；按话术只带 A/B、D 类，且不含过滤比例
+const metrics = computed(() => {
+  if (view.value === 'task') return [...BASE_METRICS, ...INTENT_METRICS, ...SMS_METRICS]
+  if (view.value === 'script') {
+    return [...BASE_METRICS.filter((item) => item.key !== 'filter_rate'), ...INTENT_METRICS]
+  }
+  return [...BASE_METRICS, ...SMS_METRICS]
+})
 
 function metricTitle(item) {
   if (item.key === 'valid_number_total') return `${item.label}（通）`
@@ -82,14 +101,16 @@ const columns = computed(() => {
     head.push({ title: '话术名', dataIndex: 'label', width: 220, fixed: 'left', ellipsis: true })
   }
 
-  const metrics = METRICS.map((item) => ({
+  const body = metrics.value.map((item) => ({
     title: metricTitle(item),
     dataIndex: item.key,
     width: item.kind === 'duration' ? 130 : item.kind === 'rate' ? 115 : 125,
     align: 'right'
   }))
-  return [...head, ...metrics]
+  return [...head, ...body]
 })
+
+const scrollX = computed(() => columns.value.reduce((sum, item) => sum + (item.width || 120), 0))
 
 const summaryRows = computed(() => {
   if (!total.value) return []
@@ -348,7 +369,7 @@ onMounted(() => {
             :loading="loading"
             :pagination="view === 'date' ? false : pagination"
             :summary="summaryProvider"
-            :scroll="{ x: 2100, y: 520 }"
+            :scroll="{ x: scrollX, y: 520 }"
             :stripe="true"
             row-key="key"
             class="stats-table"
@@ -358,10 +379,79 @@ onMounted(() => {
         </a-tab-pane>
 
         <a-tab-pane key="data" title="通话数据统计">
-          <div class="placeholder">
-            <EmptyBlock />
-            <p>通话数据统计建设中</p>
+          <div class="view-bar">
+            <a-radio-group
+              :model-value="dimension"
+              type="button"
+              size="small"
+              @change="onDimensionChange"
+            >
+              <a-radio value="customer">客户维度</a-radio>
+              <a-radio value="call">通话维度</a-radio>
+            </a-radio-group>
           </div>
+
+          <div class="filter-bar">
+            <div class="filter-item">
+              <span class="filter-label">任务名</span>
+              <a-select
+                v-model="taskId"
+                :options="taskOptions"
+                size="small"
+                allow-search
+                class="filter-select"
+                @change="onFilterChange"
+              />
+            </div>
+
+            <a-radio-group
+              :model-value="quickDays"
+              type="button"
+              size="small"
+              @change="setQuick"
+            >
+              <a-radio :value="7">近7天</a-radio>
+              <a-radio :value="15">近15天</a-radio>
+              <a-radio :value="30">近30天</a-radio>
+            </a-radio-group>
+
+            <div class="filter-item">
+              <span class="filter-label">外呼日期</span>
+              <a-range-picker
+                v-model="dateRange"
+                value-format="YYYY-MM-DD"
+                format="YYYY-MM-DD"
+                size="small"
+                class="date-range"
+                @change="onDateChange"
+              />
+            </div>
+
+            <div class="filter-item">
+              <span class="filter-label">外呼计划</span>
+              <a-select
+                v-model="planId"
+                :options="planOptions"
+                size="small"
+                allow-search
+                placeholder="请输入计划名称"
+                class="filter-select plan-select"
+                @change="onFilterChange"
+              />
+            </div>
+
+            <div class="filter-actions">
+              <a-button size="small" @click="reset">重置</a-button>
+            </div>
+          </div>
+
+          <CallStatsCharts
+            :dimension="dimension"
+            :start-date="dateRange[0]"
+            :end-date="dateRange[1]"
+            :task-id="taskId"
+            :plan-id="planId"
+          />
         </a-tab-pane>
       </a-tabs>
     </div>
@@ -376,6 +466,11 @@ onMounted(() => {
   min-width: 0;
 }
 
+.stats-page .card {
+  padding: 16px;
+  border-radius: 6px;
+}
+
 .stats-tabs :deep(.arco-tabs-content) {
   padding-top: 6px;
 }
@@ -385,7 +480,7 @@ onMounted(() => {
   align-items: center;
   gap: 16px;
   flex-wrap: wrap;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .filter-bar {
@@ -393,7 +488,7 @@ onMounted(() => {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  padding-bottom: 14px;
+  padding-bottom: 16px;
   margin-bottom: 12px;
   border-bottom: 1px solid var(--border-light);
 }
@@ -406,8 +501,82 @@ onMounted(() => {
 
 .filter-label {
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 14px;
   white-space: nowrap;
+}
+
+/* 分段按钮：灰底 2px 内边距，单项 28px，选中白底蓝字 */
+.view-bar :deep(.arco-radio-group-button) {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 2px;
+  border: none;
+  border-radius: 2px;
+  background: #f1f1f1;
+}
+
+.view-bar :deep(.arco-radio-group-button .arco-radio-button) {
+  height: 28px;
+  line-height: 28px;
+  padding: 0 24px;
+  margin: 0;
+  border: none;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.view-bar :deep(.arco-radio-group-button .arco-radio-button::before) {
+  display: none;
+}
+
+.view-bar :deep(.arco-radio-group-button .arco-radio-button.arco-radio-checked) {
+  background: #fff;
+  color: #1d6cff;
+}
+
+/* 快捷时间：独立按钮，选中浅蓝底+蓝边框 */
+.filter-bar :deep(.arco-radio-group-button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: none;
+  background: transparent;
+}
+
+.filter-bar :deep(.arco-radio-group-button .arco-radio-button) {
+  height: 32px;
+  line-height: 30px;
+  min-width: 90px;
+  padding: 0 22px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: #fff;
+  color: var(--text-1);
+  font-size: 14px;
+  text-align: center;
+}
+
+.filter-bar :deep(.arco-radio-group-button .arco-radio-button::before) {
+  display: none;
+}
+
+.filter-bar :deep(.arco-radio-group-button .arco-radio-button.arco-radio-checked) {
+  border-color: #1378f0;
+  background: #edf4fd;
+  color: #0074ff;
+  font-weight: 500;
+}
+
+/* 筛选区按钮统一 32px 高 */
+.filter-actions :deep(.arco-btn) {
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 2px;
+  font-size: 14px;
 }
 
 .filter-select {
@@ -437,35 +606,30 @@ onMounted(() => {
   margin-bottom: 12px;
 }
 
+.stats-table :deep(.arco-table-cell) {
+  padding: 0;
+  line-height: 20px;
+}
+
 .stats-table :deep(.arco-table-th) {
-  background: #f7f8fa;
-  color: var(--text-2);
+  height: 50px;
+  padding: 0 10px;
+  background: rgba(239, 243, 250, 0.6);
+  color: #575d6c;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 700;
 }
 
 .stats-table :deep(.arco-table-td) {
-  font-size: 13px;
+  height: 52px;
+  padding: 0 10px;
+  color: #2e3846;
+  font-size: 14px;
 }
 
 .stats-table :deep(.arco-table-tr-summary .arco-table-td) {
   background: #f7f8fa;
   font-weight: 600;
-}
-
-.placeholder {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 80px 0;
-  color: var(--text-3);
-  font-size: 13px;
-}
-
-.placeholder p {
-  margin: 0;
 }
 
 @media (max-width: 1200px) {

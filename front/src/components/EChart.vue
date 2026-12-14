@@ -9,11 +9,13 @@ const props = defineProps({
 
 const el = ref(null)
 let chart = null
+let observer = null
 
 function render() {
   if (!el.value) return
   if (!chart) chart = echarts.init(el.value)
   chart.setOption(props.option || {}, true)
+  chart.resize()
 }
 
 function resize() {
@@ -23,12 +25,21 @@ function resize() {
 onMounted(() => {
   render()
   window.addEventListener('resize', resize)
+  // 选项卡隐藏时挂载会拿到 0 宽，显示后需要重新计算尺寸
+  if (typeof ResizeObserver !== 'undefined' && el.value) {
+    observer = new ResizeObserver(() => resize())
+    observer.observe(el.value)
+  }
 })
 
 watch(() => props.option, render, { deep: true })
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', resize)
+  if (observer) {
+    observer.disconnect()
+    observer = null
+  }
   if (chart) {
     chart.dispose()
     chart = null

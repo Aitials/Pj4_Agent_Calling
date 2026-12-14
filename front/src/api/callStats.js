@@ -49,3 +49,21 @@ export function fetchCallStatsSummary({
 export function fetchCallStatsOptions(keyword = '') {
   return getJson('/api/call-stats/options', { keyword })
 }
+
+export function fetchCallStatsCharts({
+  dimension = 'customer',
+  startDate = '',
+  endDate = '',
+  taskId = '',
+  planId = '',
+  refresh = 0
+} = {}) {
+  return getJson('/api/call-stats/charts', {
+    dimension,
+    start_date: startDate,
+    end_date: endDate,
+    task_id: taskId,
+    plan_id: planId,
+    refresh
+  })
+}
