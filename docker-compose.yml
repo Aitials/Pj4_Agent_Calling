@@ -1,9 +1,10 @@
-# 一次部署包含：MySQL 业务库 + PostgreSQL 记忆库 + Redis 缓存 + 4 个业务进程
+# 一次部署包含：MySQL 业务库 + PostgreSQL 记忆库 + Redis 缓存 + 管理后台 API + 4 个业务进程
 # 常用命令：
 #   docker compose build
 #   docker compose up -d mysql postgres redis
-#   docker compose run --rm init-db          # 首次建表（不插测试数据）
-#   docker compose up -d feishu sync analyzer notifier
+#   docker compose run --rm init-db          # 首次建表 + 校验（不插测试数据）
+#   docker compose up -d api feishu sync analyzer notifier
+
 #
 # 说明：
 # - 宿主 .env 通过 env_file 注入，同时被挂载进容器，供一知 Cookie 自动回写
@@ -124,7 +125,7 @@ services:
   # 注意：MySQL 表名/库名在 SQL 里写死为 agent_calling，MYSQL_DATABASE 请勿改成其他值
   init-db:
     <<: *app-base
-    command: ["python", "sql/000_init_db.py"]
+    command: ["python", "back/sql/000_init_db.py"]
     restart: "no"
     depends_on:
       mysql:
@@ -135,6 +136,8 @@ services:
     <<: *app-base
     command: ["python", "run_feishu.py"]
     depends_on:
+      init-db:
+        condition: service_completed_successfully
       mysql:
         condition: service_healthy
       postgres:
@@ -144,8 +147,10 @@ services:
 
   sync:
     <<: *app-base
-    command: ["python", "scripts/run_sync.py", "--interval", "60"]
+    command: ["python", "back/scripts/run_sync.py", "--interval", "60"]
     depends_on:
+      init-db:
+        condition: service_completed_successfully
       mysql:
         condition: service_healthy
       postgres:
@@ -155,8 +160,10 @@ services:
 
   analyzer:
     <<: *app-base
-    command: ["python", "scripts/run_analyzer.py", "--interval", "10"]
+    command: ["python", "back/scripts/run_analyzer.py", "--interval", "10"]
     depends_on:
+      init-db:
+        condition: service_completed_successfully
       mysql:
         condition: service_healthy
       postgres:
@@ -166,8 +173,38 @@ services:
 
   notifier:
     <<: *app-base
-    command: ["python", "scripts/run_notifier.py", "--interval", "5"]
+    command: ["python", "back/scripts/run_notifier.py", "--interval", "5"]
     depends_on:
+      init-db:
+        condition: service_completed_successfully
+      mysql:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  # ---------------------------------------------------------------- 管理后台 API
+  api:
+    <<: *app-base
+    command: ["python", "back/scripts/run_api.py"]
+    # 容器内必须监听 0.0.0.0，否则宿主机端口映射访问不到
+    environment:
+      TZ: Asia/Shanghai
+      STATE_DIR: /app/state
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      API_HOST: 0.0.0.0
+      API_PORT: "8000"
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      init-db:
+        condition: service_completed_successfully
       mysql:
         condition: service_healthy
       postgres:

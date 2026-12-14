@@ -16,6 +16,7 @@ import time
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from app.core.config import STATE_DIR  # noqa: E402
 from app.db.mysql import connect  # noqa: E402
 from app.profiles.bootstrap import register_builtin_adapters  # noqa: E402
 from app.profiles.registry import validate_profile_version  # noqa: E402
@@ -25,7 +26,7 @@ log = logging.getLogger("run_sync")
 
 
 def setup_logging() -> None:
-    log_dir = PROJECT_ROOT / "state" / "logs"
+    log_dir = STATE_DIR / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(
         level=logging.INFO,
