@@ -5,6 +5,10 @@
 langchain>=1.5.0
 langchain-core>=1.8.0
 langchain-openai>=1.7.4
+# Agent 图与递归/错误类型（langgraph.errors）
+langgraph>=1.2.20
+# 短期记忆抽象（BaseCheckpointSaver）
+langgraph-checkpoint>=4.3.1
 # Agent 短期记忆（LangGraph checkpoint，PostgreSQL）
 langgraph-checkpoint-postgres>=3.2.1
 
@@ -21,8 +25,7 @@ pywinpty>=2.0.0; sys_platform == "win32"
 # ===== 钉钉企业内部应用（第三渠道，Stream 模式）=====
 # 官方 Stream SDK：长连接收机器人消息，免公网回调 / 免 AES 加解密
 dingtalk-stream>=0.24.3
-# 新版服务端 SDK（可选）：本项目走 httpx 直调 OpenAPI，仅在需要类型化调用时使用
-alibabacloud-dingtalk>=2.2.67
+# 主动发消息、待办等 OpenAPI 一律 httpx 直调，不引入 alibabacloud-dingtalk
 
 # ===== 数据库 / 缓存 =====
 pymysql>=1.2.0
@@ -41,7 +44,7 @@ python-multipart>=0.0.20
 defusedxml>=0.7.1
 pycryptodome>=4.4.0
 
-# ===== 企查查名单导入（Excel）=====
+# ===== Excel 解析（档案导入 / 任务名单导入）=====
 openpyxl>=3.1.0
 # .xls 旧格式读取（任务名单导入）
 xlrd>=2.0.1
