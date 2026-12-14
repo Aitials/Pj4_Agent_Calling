@@ -44,6 +44,14 @@ const editingTask = ref(null)
 const options = ref({ dialog_bots: [], lines: [], days: [] })
 
 const importVisible = ref(false)
+const callDetailVisible = ref(false)
+const callDetailRow = ref(null)
+
+function openCallDetail(record) {
+  callDetailRow.value = record || null
+  callDetailVisible.value = true
+}
+
 const importUploading = ref(false)
 const importLoading = ref(false)
 const importToken = ref('')
@@ -176,10 +184,22 @@ const tableColumns = {
     { title: '性别', dataIndex: 'gender', width: 70 },
     { title: '联系电话', dataIndex: 'phone', width: 140 },
     { title: '号码归属地', dataIndex: 'location', width: 120, ellipsis: true },
-    { title: '客户意向', dataIndex: 'intent', width: 150, ellipsis: true, tooltip: true },
-    { title: '通话状态', dataIndex: 'call_status_label', width: 100 },
+    { title: '来源平台', dataIndex: 'source', width: 140, ellipsis: true, tooltip: true },
+    { title: '自定义变量', dataIndex: 'custom_vars', width: 180, ellipsis: true, tooltip: true },
+    { title: '动态变量', dataIndex: 'dynamic_vars', width: 180, ellipsis: true, tooltip: true },
+    { title: '任务名称', dataIndex: 'job_name', width: 160, ellipsis: true, tooltip: true },
+    { title: 'BOT名称', dataIndex: 'bot_name', width: 200, ellipsis: true, tooltip: true },
+    { title: '首次导入', dataIndex: 'first_import', width: 170 },
     { title: '通话时长(秒)', dataIndex: 'chat_duration', width: 110 },
-    { title: '呼叫时间', dataIndex: 'create_time', width: 170 }
+    { title: '对话轮次', dataIndex: 'chat_round', width: 90 },
+    { title: '通话状态', dataIndex: 'call_status_label', width: 110 },
+    { title: '呼叫时间', dataIndex: 'create_time', width: 170 },
+    { title: '自动重拨次数', dataIndex: 'redial_times', width: 110 },
+    { title: '呼叫次数', dataIndex: 'call_count', width: 90 },
+    { title: '主叫号码', dataIndex: 'caller_number', width: 160, ellipsis: true },
+    { title: '客户意向', dataIndex: 'intent', width: 140, ellipsis: true, tooltip: true },
+    { title: 'AI分类', dataIndex: 'ai_category', width: 140, ellipsis: true, tooltip: true },
+    { title: '通话详情', dataIndex: 'call_detail', slotName: 'callDetail', width: 100 }
   ],
   filtered: [
     { title: '客户名', dataIndex: 'customer_name', width: 140, ellipsis: true },
@@ -226,38 +246,41 @@ const kpiCards = computed(() => {
   return [
     { label: '导入客户数', value: metric(progress.total) },
     { label: '外呼客户数', value: metric(stats.called_customers) },
-    { label: '过滤客户数', value: metric(progress.filtered) },
+    { label: '总外呼数', value: metric(stats.call_total) },
+    { label: '过滤客户数', value: metric(progress.filtered), tag: '去重' },
+    { label: '过滤比例', value: metric(stats.filtered_rate), unit: '%' },
     { label: '总接听率', value: metric(stats.answer_rate), unit: '%' },
+    { label: '接听客户数', value: metric(stats.answered_customers) },
     { label: '挂机率', value: metric(stats.hangup_rate), unit: '%' },
+    { label: '挂机客户数', value: metric(stats.hangup_count) },
     { label: '平均通话时长', value: metric(stats.avg_duration), unit: '秒' },
-    { label: 'AI同意加微信类客户', value: metric(stats.intent_a_rate), unit: '%' },
-    { label: 'B意向一级类客户占比', value: metric(stats.intent_b_rate), unit: '%' },
-    { label: 'AI同意加微信B意向类', value: metric(stats.intent_ab_rate), unit: '%' },
+    { label: 'A(同意加微信)类客户占比', value: metric(stats.intent_a_rate), unit: '%' },
+    { label: 'A(同意加微信)类客户数', value: metric(stats.intent_a_count) },
+    { label: 'B(意向一般)类客户占比', value: metric(stats.intent_b_rate), unit: '%' },
+    { label: 'B(意向一般)类客户数', value: metric(stats.intent_b_count) },
+    { label: 'A,B类客户占比', value: metric(stats.intent_ab_rate), unit: '%' },
+    { label: 'A,B类客户数', value: metric(stats.intent_ab_count) },
+    { divider: '配置' },
     { label: '被动加微', value: metric(stats.passive_add_wechat) },
-    { label: '短链点击数', value: metric(stats.link_click_count) }
+    { label: '接通转化率', value: metric(stats.conversion_rate_wc), unit: '%' },
+    { label: '短链点击数', value: metric(stats.link_click_count) },
+    { label: '短链点击率', value: metric(stats.link_click_rate), unit: '%' }
   ]
 })
 
 const intentRows = computed(() => detail.value?.intents || [])
-const dialRows = computed(() => detail.value?.dial_result || [])
+const dialStatusRows = computed(() => detail.value?.stats?.dial_status || [])
 const concernRows = computed(() => detail.value?.customer_concern || [])
 const maxConcern = computed(() => Math.max(1, ...concernRows.value.map((item) => item.count)))
 
-const progressRows = computed(() => {
-  const progress = detail.value?.progress || {}
-  const totalCount = progress.total || 0
+const smsRows = computed(() => {
+  const sms = detail.value?.stats?.sms || {}
   return [
-    { name: '总任务', value: totalCount, percent: totalCount ? 100 : 0 },
-    {
-      name: '已完成',
-      value: progress.completed || 0,
-      percent: totalCount ? Math.round(((progress.completed || 0) / totalCount) * 100) : 0
-    },
-    {
-      name: '已过滤',
-      value: progress.filtered || 0,
-      percent: totalCount ? Math.round(((progress.filtered || 0) / totalCount) * 100) : 0
-    }
+    { name: '发送成功', count: sms.send_success || 0 },
+    { name: '发送失败', count: sms.send_fail || 0 },
+    { name: '接收成功', count: sms.receive_success || 0 },
+    { name: '接收失败', count: sms.receive_fail || 0 },
+    { name: '接收中', count: sms.receiving || 0 }
   ]
 })
 
@@ -304,7 +327,7 @@ const dialOption = computed(() => ({
       avoidLabelOverlap: true,
       label: { show: false },
       itemStyle: { borderColor: '#fff', borderWidth: 2 },
-      data: dialRows.value.map((row) => ({ name: row.name, value: row.count }))
+      data: dialStatusRows.value.map((row) => ({ name: row.name, value: row.count }))
     }
   ]
 }))
@@ -782,46 +805,47 @@ onMounted(() => {
             <a-tab-pane v-for="tab in tabs" :key="tab.key" :title="tab.title">
               <template v-if="tab.key === 'overview'">
                 <div class="kpi-grid">
-                  <div v-for="card in kpiCards" :key="card.label" class="kpi-card">
-                    <span class="kpi-label">{{ card.label }}</span>
-                    <div class="kpi-main">
-                      <b class="kpi-value">{{ card.value }}</b>
-                      <span v-if="card.unit" class="kpi-unit">{{ card.unit }}</span>
+                  <template v-for="card in kpiCards" :key="card.label || card.divider">
+                    <div v-if="card.divider" class="kpi-divider">{{ card.divider }}</div>
+                    <div v-else class="kpi-card">
+                      <span class="kpi-label">
+                        {{ card.label }}
+                        <a-tag v-if="card.tag" size="mini" class="kpi-tag">{{ card.tag }}</a-tag>
+                      </span>
+                      <div class="kpi-main">
+                        <b class="kpi-value">{{ card.value }}</b>
+                        <span v-if="card.unit" class="kpi-unit">{{ card.unit }}</span>
+                      </div>
                     </div>
-                  </div>
+                  </template>
                 </div>
 
-                <div class="two-col">
+                <div class="panel overview-block">
+                  <div class="section-head">
+                    <h4>客户意向等级</h4>
+                    <span class="muted">共 {{ detail.stats?.intent_total || 0 }} 个意向客户</span>
+                  </div>
+                  <EChart v-if="intentRows.length" :option="intentOption" :height="280" />
+                  <EmptyBlock v-else />
+                </div>
+
+                <div class="three-col">
                   <div class="panel">
                     <div class="section-head">
-                      <h4>客户意向分布</h4>
-                      <span class="muted">共 {{ detail.stats?.intent_total || 0 }} 个意向客户</span>
+                      <h4>接听状态</h4>
                     </div>
-                    <EChart v-if="intentRows.length" :option="intentOption" :height="260" />
+                    <EChart v-if="dialStatusRows.length" :option="dialOption" :height="240" />
                     <EmptyBlock v-else />
                   </div>
 
                   <div class="panel">
                     <div class="section-head">
-                      <h4>拨打状态</h4>
+                      <h4>短信发送状态</h4>
                     </div>
-                    <EChart v-if="dialRows.length" :option="dialOption" :height="260" />
-                    <EmptyBlock v-else />
-                  </div>
-                </div>
-
-                <div class="two-col">
-                  <div class="panel">
-                    <div class="section-head">
-                      <h4>项目推进状态</h4>
-                    </div>
-                    <div class="bar-list">
-                      <div v-for="row in progressRows" :key="row.name" class="bar-row">
-                        <span class="bar-name">{{ row.name }}</span>
-                        <div class="bar-track">
-                          <div class="bar-fill" :style="{ width: `${row.percent}%` }"></div>
-                        </div>
-                        <span class="bar-value">{{ row.value }}</span>
+                    <div class="sms-list">
+                      <div v-for="row in smsRows" :key="row.name" class="sms-row">
+                        <span class="sms-name">{{ row.name }}</span>
+                        <span class="sms-value">{{ row.count }}</span>
                       </div>
                     </div>
                   </div>
@@ -886,6 +910,9 @@ onMounted(() => {
                     :bordered="{ cell: true }"
                     size="small"
                   >
+                    <template #callDetail="{ record }">
+                      <a-link @click="openCallDetail(record)">查看</a-link>
+                    </template>
                     <template #empty>
                       <EmptyBlock />
                     </template>
@@ -909,6 +936,29 @@ onMounted(() => {
         </template>
       </section>
     </div>
+
+    <a-drawer
+      v-model:visible="callDetailVisible"
+      title="通话详情"
+      :width="440"
+      :footer="false"
+    >
+      <a-descriptions v-if="callDetailRow" :column="1" bordered size="medium">
+        <a-descriptions-item label="通话记录id">{{ callDetailRow.id }}</a-descriptions-item>
+        <a-descriptions-item label="客户名">{{ callDetailRow.customer_name }}</a-descriptions-item>
+        <a-descriptions-item label="联系电话">{{ callDetailRow.phone }}</a-descriptions-item>
+        <a-descriptions-item label="通话状态">{{ callDetailRow.call_status_label }}</a-descriptions-item>
+        <a-descriptions-item label="通话时长">{{ callDetailRow.chat_duration }} 秒</a-descriptions-item>
+        <a-descriptions-item label="对话轮次">{{ callDetailRow.chat_round }}</a-descriptions-item>
+        <a-descriptions-item label="客户意向">{{ callDetailRow.intent }}</a-descriptions-item>
+        <a-descriptions-item label="AI分类">{{ callDetailRow.ai_category }}</a-descriptions-item>
+        <a-descriptions-item label="呼叫次数">{{ callDetailRow.call_count }}</a-descriptions-item>
+        <a-descriptions-item label="主叫号码">{{ callDetailRow.caller_number }}</a-descriptions-item>
+        <a-descriptions-item label="呼叫时间">{{ callDetailRow.create_time }}</a-descriptions-item>
+        <a-descriptions-item label="任务名称">{{ callDetailRow.job_name }}</a-descriptions-item>
+        <a-descriptions-item label="BOT名称">{{ callDetailRow.bot_name }}</a-descriptions-item>
+      </a-descriptions>
+    </a-drawer>
 
     <CallTaskForm
       v-model:visible="formVisible"
@@ -1262,9 +1312,31 @@ onMounted(() => {
 
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 12px;
   padding-top: 16px;
+}
+
+.kpi-divider {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.kpi-divider::after {
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+  content: '';
+}
+
+.kpi-tag {
+  margin-left: 4px;
+  transform: scale(0.85);
+  transform-origin: left center;
 }
 
 .kpi-card {
@@ -1311,6 +1383,47 @@ onMounted(() => {
   grid-template-columns: 1fr 1fr;
   gap: 16px;
   margin-top: 16px;
+}
+
+.three-col {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.overview-block {
+  margin-top: 16px;
+}
+
+.sms-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.sms-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 10px;
+  border-bottom: 1px dashed var(--border);
+  font-size: 13px;
+}
+
+.sms-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.sms-name {
+  color: var(--text-3);
+}
+
+.sms-value {
+  color: var(--text-1);
+  font-weight: 600;
 }
 
 .section-head {

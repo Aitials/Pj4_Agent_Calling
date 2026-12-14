@@ -352,6 +352,13 @@ def _normalize_detail(data: dict, stats: dict) -> dict:
         percent = completed / total * 100
     answered = _int(stats.get("answeredTask"))
     duration_total = _float(stats.get("chatDurationTotal"))
+    dial_counts = stats.get("dialResult") or {}
+    dial_answered = _int(dial_counts.get("ANSWERED"))
+    dial_total = sum(_int(value) for value in dial_counts.values())
+    sms_sent = _int(stats.get("smsSendCount"))
+    sms_sent_fail = _int(stats.get("smsSendFailCount"))
+    sms_receive = _int(stats.get("smsReceiveCount"))
+    sms_receive_fail = _int(stats.get("smsReceiveFailCount"))
     intents = _intent_rows(stats)
     intent_total = sum(item["count"] for item in intents)
     intent_a_count = sum(
@@ -441,10 +448,9 @@ def _normalize_detail(data: dict, stats: dict) -> dict:
         "stats": {
             "call_total": _int(stats.get("taskCallTotal")),
             "customer_number": _int(stats.get("customerNumber")),
-            "called_customers": _int(
-                stats.get("totalAnsweredCall") or stats.get("answeredTask")
-            ),
+            "called_customers": _int(stats.get("taskTotalCompleted")),
             "answered": answered,
+            "answered_customers": _int(stats.get("totalAnsweredCall")) or answered,
             "answer_rate": round(_float(stats.get("answeredRate")), 1),
             "avg_duration": round(duration_total / answered, 1) if answered else 0,
             "last_call_date": stats.get("lastCallOutDate") or "",
@@ -456,9 +462,11 @@ def _normalize_detail(data: dict, stats: dict) -> dict:
             + _int(stats.get("addWechatPassiveManual")),
             "link_click_count": _int(stats.get("linkClickCount"))
             + _int(stats.get("linkClickCountManual")),
+            "link_click_rate": round(_float(stats.get("linkClickRate")), 1),
             "intent_total": intent_total,
             "intent_a_count": intent_a_count,
             "intent_b_count": intent_b_count,
+            "intent_ab_count": intent_a_count + intent_b_count,
             "intent_a_rate": round(intent_a_count / intent_total * 100, 1)
             if intent_total
             else 0,
@@ -470,6 +478,18 @@ def _normalize_detail(data: dict, stats: dict) -> dict:
             )
             if intent_total
             else 0,
+            "sms": {
+                "send_success": max(0, sms_sent - sms_sent_fail),
+                "send_fail": sms_sent_fail,
+                "receive_success": max(0, sms_receive - sms_receive_fail),
+                "receive_fail": sms_receive_fail,
+                "receiving": _int(stats.get("smsReceivingCount")),
+            },
+            "dial_status": [
+                {"name": "已接听", "count": dial_answered},
+                {"name": "未接通", "count": max(0, dial_total - dial_answered)},
+                {"name": "接听后挂断", "count": _int(stats.get("customerHangupNumber"))},
+            ],
         },
         "detail_fields": detail_fields,
         "intents": intents,
@@ -598,6 +618,18 @@ def _join_sources(value) -> str:
     return str(value or "-")
 
 
+def _format_vars(value) -> str:
+    """自定义变量/动态变量把 {key: value} 拼成「键：值、键：值」。"""
+    if not isinstance(value, dict):
+        return "-"
+    parts = [
+        f"{key}：{'、'.join(str(v) for v in item) if isinstance(item, list) else item}"
+        for key, item in value.items()
+        if item not in (None, "", [], {})
+    ]
+    return "；".join(parts) or "-"
+
+
 def _paged(data: dict, page: int, page_size: int, normalizer) -> dict:
     rows = [
         normalizer(row) for row in (data.get("content") or []) if isinstance(row, dict)
@@ -662,10 +694,21 @@ def _normalize_called(row: dict) -> dict:
         "gender": _gender_label(row.get("customerPersonGender")),
         "phone": row.get("calledPhoneNumber") or "-",
         "location": row.get("location") or "-",
+        "source": _join_sources(row.get("createSources")),
+        "custom_vars": _format_vars(row.get("properties")),
+        "dynamic_vars": _format_vars(row.get("dynamicVariables")),
+        "job_name": row.get("robotCallJobName") or "-",
+        "bot_name": row.get("dialogFlowName") or "-",
+        "first_import": row.get("importTime") or "",
         "intent": row.get("aiIntentLevelName") or row.get("realIntentLevelName") or "-",
+        "ai_category": row.get("realIntentLevelName") or "-",
         "call_status": status,
         "call_status_label": CALL_RESULT_LABELS.get(status.upper(), status or "-"),
         "chat_duration": _int(row.get("chatDuration")),
+        "chat_round": _int(row.get("chatRound")),
+        "redial_times": _int(row.get("redialTimes")),
+        "call_count": _int(row.get("callCount")),
+        "caller_number": row.get("tenantPhoneNumber") or "-",
         "create_time": row.get("createTime") or "",
         "call_type": row.get("callType") or "",
         "audio_url": row.get("customerAudioUrl") or row.get("fullAudioUrl") or "",
