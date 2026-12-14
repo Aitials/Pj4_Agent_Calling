@@ -2,14 +2,17 @@
 
 用途：
     为统一档案核心创建一套干净的业务库，避免与 master / qichacha 旧表混用。
-    只执行 version_schema.sql（23 张 version 分支表 + DEMO_V1 字段定义），
-    不创建 basic_profile、customer_profile，也不插入测试主体。
+    只执行 version_schema.sql（24 张表），建表后校验必需表与关键列。
+
+默认不插入任何测试数据（DEMO_V1 字段定义默认跳过），
+本地联调确实需要种子时显式加 --seed。
 
 用法：
     .venv\\Scripts\\python.exe sql\\init_version_db.py
     .venv\\Scripts\\python.exe sql\\init_version_db.py --database agent_calling_version
     .venv\\Scripts\\python.exe sql\\init_version_db.py --allow-existing
     .venv\\Scripts\\python.exe sql\\init_version_db.py --recreate --yes
+    .venv\\Scripts\\python.exe sql\\init_version_db.py --seed
 
 默认读取 .env 的 MYSQL_DATABASE。目标库非空时默认拒绝执行，防止误混库。
 """
@@ -30,8 +33,10 @@ from pymysql.cursors import DictCursor  # noqa: E402
 from app.core.config import get_env  # noqa: E402
 
 SCHEMA_FILE = Path(__file__).with_name("version_schema.sql")
+if str(SCHEMA_FILE.parent) not in sys.path:
+    sys.path.insert(0, str(SCHEMA_FILE.parent))
 
-REQUIRED_TABLES = ("subject", "subject_profile_data", "profile_field_definition")
+from _schema_check import REQUIRED_TABLES, validate_schema  # noqa: E402
 
 
 def build_config(database: str | None = None) -> dict:
@@ -97,6 +102,10 @@ def main() -> int:
         action="store_true",
         help="目标库非空时仍执行（仅补建缺失表，不修旧表结构）",
     )
+    parser.add_argument(
+        "--seed", action="store_true",
+        help="额外插入 DEMO_V1 字段定义等种子；默认不插入任何测试数据",
+    )
     args = parser.parse_args()
 
     target = (
@@ -149,7 +158,11 @@ def main() -> int:
             print(f"=== 初始化 version 分支库：{target} ===")
 
             statements = split_statements(SCHEMA_FILE.read_text(encoding="utf-8"))
+            skipped_seed = 0
             for statement in statements:
+                if not args.seed and statement.lstrip().upper().startswith("INSERT"):
+                    skipped_seed += 1
+                    continue
                 cur.execute(statement)
 
             cur.execute(
@@ -159,21 +172,25 @@ def main() -> int:
             demo_fields = int(cur.fetchone()["c"] or 0)
 
             tables = print_tables(cur, target)
-            missing = [name for name in REQUIRED_TABLES if name not in tables]
+            problems = validate_schema(cur)
 
         conn.commit()
 
         print(f"\n=== 完成：{target} 共 {len(tables)} 张表 ===")
         for name in tables:
             print(f"  - {name}")
-        print(f"\nDEMO_V1 字段定义：{demo_fields} 条")
-        if missing:
-            print(f"[警告] 缺少表：{missing}")
+        if args.seed:
+            print(f"\nDEMO_V1 字段定义：{demo_fields} 条")
+        else:
+            print(f"\n已跳过种子语句 {skipped_seed} 条（未插入 DEMO_V1 字段定义）")
+        if problems:
+            print("\n[校验失败] 初始化结果不完整：")
+            for item in problems:
+                print(f"  - {item}")
             return 1
         print(
-            "\n下一步：\n"
-            f"  1. 确认 .env 的 MYSQL_DATABASE={target}\n"
-            "  2. python scripts/seed_test_subject_version.py --reset"
+            f"\n[校验通过] 必需表 {len(REQUIRED_TABLES)} 张、关键列齐全\n"
+            f"下一步：确认 .env 的 MYSQL_DATABASE={target}"
         )
         return 0
     except pymysql.MySQLError as exc:
