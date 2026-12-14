@@ -52,3 +52,71 @@ def mark_blocked(
     finally:
         if own_conn:
             conn.close()
+
+
+def refresh_number_stats(subject_key: str, phone: str) -> int:
+    """按 call_record 重算该号码在指定主体下的通话统计（幂等）。
+
+    使用重算而非累加：回调与轮询重复投递同一条通话时不会把次数翻倍。
+    返回影响行数；主体或号码缺失、联系人关系不存在时返回 0。
+    """
+    subject_key = (subject_key or "").strip()
+    phone = (phone or "").strip()
+    if not subject_key or not phone:
+        return 0
+    sql = (
+        "UPDATE `customer_contact` AS cc SET "
+        "  cc.`call_times` = ("
+        "    SELECT COUNT(*) FROM `call_record` AS c"
+        "    WHERE c.`subject_key` = cc.`subject_key`"
+        "      AND c.`customer_phone` = cc.`phone`"
+        "  ), "
+        "  cc.`last_call_at` = ("
+        "    SELECT MAX(c.`call_time`) FROM `call_record` AS c"
+        "    WHERE c.`subject_key` = cc.`subject_key`"
+        "      AND c.`customer_phone` = cc.`phone`"
+        "  ), "
+        "  cc.`last_call_status` = ("
+        "    SELECT c.`call_status` FROM `call_record` AS c"
+        "    WHERE c.`subject_key` = cc.`subject_key`"
+        "      AND c.`customer_phone` = cc.`phone`"
+        "    ORDER BY c.`call_time` DESC, c.`id` DESC LIMIT 1"
+        "  ) "
+        "WHERE cc.`subject_key` = %s AND cc.`phone` = %s"
+    )
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            affected = cur.execute(sql, (subject_key, phone))
+        conn.commit()
+        return int(affected or 0)
+    except pymysql.MySQLError:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def set_ai_intent(phone: str, level: str, subject_key: str) -> int:
+    """回写号码在该主体下的最近 AI 意向，返回影响行数。"""
+    subject_key = (subject_key or "").strip()
+    phone = (phone or "").strip()
+    level = (level or "").strip().upper()
+    if not subject_key or not phone or not level:
+        return 0
+    sql = (
+        "UPDATE `customer_contact` SET `ai_intent_level` = %s, "
+        "  `updated_at` = CURRENT_TIMESTAMP "
+        "WHERE `subject_key` = %s AND `phone` = %s"
+    )
+    conn = connect()
+    try:
+        with conn.cursor() as cur:
+            affected = cur.execute(sql, (level, subject_key, phone))
+        conn.commit()
+        return int(affected or 0)
+    except pymysql.MySQLError:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()

@@ -190,6 +190,16 @@ def refresh_aggregates(
     get_adapter(resolved).refresh_aggregates(subject_key, stats)
 
 
+def record_intent(
+    subject_key: str,
+    level: str,
+    version: str | None = None,
+) -> None:
+    """回写主体最近/最高意向；无档案版本（NONE）时为空操作。"""
+    resolved = resolve_version(subject_key, version)
+    get_adapter(resolved).record_intent(subject_key, level)
+
+
 def is_subject_blocked(subject_key: str, version: str | None = None) -> bool:
     """版本额外限制；主体级公共黑名单由 app.core.blocklist 判断。"""
     resolved = resolve_version(subject_key, version)

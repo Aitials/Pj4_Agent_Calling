@@ -38,5 +38,8 @@ class DemoV1Adapter(SubjectAdapter):
     ) -> None:
         subject_repo.refresh_aggregates(subject_key, stats)
 
+    def record_intent(self, subject_key: str, level: str) -> None:
+        subject_repo.update_intent_levels(subject_key, level)
+
     def is_subject_blocked(self, subject_key: str) -> bool:
         return False

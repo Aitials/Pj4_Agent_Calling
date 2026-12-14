@@ -578,3 +578,39 @@ def refresh_aggregates(subject_key: str, stats: SubjectStats | None = None) -> N
         "WHERE s.`subject_key` = %s",
         (key,),
     )
+
+
+# 意向等级权重，用于最高意向只升不降的比较
+_INTENT_WEIGHTS = {"INVALID": 1, "LOW": 2, "MEDIUM": 3, "HIGH": 4}
+
+
+def update_intent_levels(subject_key: str, level: str) -> None:
+    """回写主体最近意向，并按权重抬升最高意向（重复调用幂等）。
+
+    INVALID 只更新最近意向，不参与最高意向比较。
+    """
+    key = str(subject_key or "").strip()
+    level = str(level or "").strip().upper()
+    if not key:
+        return
+    if level not in _INTENT_WEIGHTS:
+        log.warning("忽略非法意向等级 subject=%s level=%r", key, level)
+        return
+    if level == "INVALID":
+        _execute(
+            "UPDATE `subject` SET `last_intent_level` = %s, "
+            "`updated_at` = CURRENT_TIMESTAMP WHERE `subject_key` = %s",
+            (level, key),
+        )
+        return
+    _execute(
+        "UPDATE `subject` SET `last_intent_level` = %s, "
+        "  `best_intent_level` = CASE "
+        "    WHEN `best_intent_level` IS NULL OR `best_intent_level` = '' THEN %s "
+        "    WHEN FIELD(`best_intent_level`, 'INVALID', 'LOW', 'MEDIUM', 'HIGH') "
+        "         < FIELD(%s, 'INVALID', 'LOW', 'MEDIUM', 'HIGH') THEN %s "
+        "    ELSE `best_intent_level` END, "
+        "  `updated_at` = CURRENT_TIMESTAMP "
+        "WHERE `subject_key` = %s",
+        (level, level, level, level, key),
+    )

@@ -18,7 +18,7 @@ from app.repositories import (
     dispatch_repo,
     lead_brief_repo,
 )
-from app.services import intent, profile_service, subject_link
+from app.services import intent, judge, profile_service, subject_link
 
 log = logging.getLogger("ingest")
 
@@ -137,6 +137,27 @@ def persist_record(
             profile_service.refresh_aggregates(subject_key)
         except Exception as exc:  # noqa: BLE001
             log.warning("刷新主体聚合失败 subject=%s：%s", subject_key, exc)
+
+        # 号码级通话统计按 call_record 重算，重复投递不会翻倍
+        try:
+            contact_repo.refresh_number_stats(
+                subject_key, record.get("customer_phone") or ""
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning(
+                "刷新号码统计失败 subject=%s phone=%s：%s",
+                subject_key,
+                record.get("customer_phone"),
+                exc,
+            )
+
+        # 供应商意向兜底：AI 分析完成后会用 AI 结果覆盖
+        supplier_level = judge.supplier_local_level(record)
+        if supplier_level:
+            try:
+                profile_service.record_intent(subject_key, supplier_level)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("回写主体意向失败 subject=%s：%s", subject_key, exc)
 
     if notice_id:
         log.info(

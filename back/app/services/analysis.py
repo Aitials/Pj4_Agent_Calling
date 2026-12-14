@@ -9,8 +9,14 @@ from datetime import datetime, timedelta
 from app.agents.customer_agent import run_customer_agent
 from app.clients import dingtalk_api, feishu_api, wecom_api
 from app.core.config import CHANNEL
-from app.repositories import analysis_repo, call_record_repo, dispatch_repo, lead_brief_repo
-from app.services import judge
+from app.repositories import (
+    analysis_repo,
+    call_record_repo,
+    contact_repo,
+    dispatch_repo,
+    lead_brief_repo,
+)
+from app.services import judge, profile_service
 
 log = logging.getLogger("analysis")
 
@@ -72,6 +78,9 @@ def analyze_task(task: dict) -> bool:
     except Exception as exc:  # noqa: BLE001
         return _fail(lead_id, record_id, retry_count, f"派单裁决失败：{exc}")
 
+    # 意向回写：AI 等级覆盖供应商兜底值；失败只告警，不影响已完成的派单裁决
+    _writeback_intent(record, ai_level)
+
     lead_brief_repo.mark_done(lead_id, int(analysis["id"]))
     log.info(
         "分析完成 lead=%s record=%s analysis=%s version=%s",
@@ -81,6 +90,26 @@ def analyze_task(task: dict) -> bool:
         analysis.get("version"),
     )
     return True
+
+
+def _writeback_intent(record: dict, ai_level: str) -> None:
+    """把 AI 意向回写到主体与号码；任一步失败只告警。"""
+    subject_key = str(record.get("subject_key") or "").strip()
+    phone = str(record.get("customer_phone") or "").strip()
+    if not subject_key:
+        return
+    try:
+        profile_service.record_intent(subject_key, ai_level)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("回写主体意向失败 subject=%s：%s", subject_key, exc)
+    if not phone:
+        return
+    try:
+        contact_repo.set_ai_intent(phone, ai_level, subject_key)
+    except Exception as exc:  # noqa: BLE001
+        log.warning(
+            "回写号码意向失败 subject=%s phone=%s：%s", subject_key, phone, exc
+        )
 
 
 def _decide(record: dict, analysis: dict) -> None:

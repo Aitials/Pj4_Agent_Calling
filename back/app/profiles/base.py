@@ -93,6 +93,10 @@ class SubjectAdapter(ABC):
     ) -> None:
         """回写统计字段。"""
 
+    def record_intent(self, subject_key: str, level: str) -> None:
+        """回写主体最近/最高意向；默认空实现，由具体版本适配器覆盖。"""
+        return None
+
     def is_subject_blocked(self, subject_key: str) -> bool:
         """版本额外限制；默认无额外限制，不能替代公共黑名单。"""
         return False
