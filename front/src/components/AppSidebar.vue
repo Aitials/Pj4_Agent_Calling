@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   IconBarChart,
   IconBulb,
@@ -52,6 +52,11 @@ const moduleConfig = {
 
 const group = computed(() => moduleConfig[props.module] || moduleConfig['call-center'])
 const items = computed(() => group.value.items)
+
+const collapsed = ref(false)
+watch(() => props.module, () => {
+  collapsed.value = false
+})
 </script>
 
 <template>
@@ -62,11 +67,11 @@ const items = computed(() => group.value.items)
     </div>
 
     <div class="menu-group">
-      <div class="group-title">
+      <div class="group-title" @click="collapsed = !collapsed">
         <span>{{ group.title }}</span>
-        <IconDown class="group-arrow" />
+        <IconDown class="group-arrow" :class="{ collapsed }" />
       </div>
-      <nav class="menu">
+      <nav v-show="!collapsed" class="menu">
         <a
           v-for="item in items"
           :key="item.key"
@@ -127,11 +132,25 @@ const items = computed(() => group.value.items)
   padding: 10px 8px;
   color: var(--text-3);
   font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+  border-radius: 4px;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.group-title:hover {
+  background: #f7f8fa;
+  color: var(--text-2);
 }
 
 .group-arrow {
   font-size: 12px;
   transform: rotate(180deg);
+  transition: transform 0.2s ease;
+}
+
+.group-arrow.collapsed {
+  transform: rotate(0deg);
 }
 
 .menu {
