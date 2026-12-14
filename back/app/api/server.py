@@ -4,6 +4,12 @@
 - 代理一知 AICC 只读数据（Cookie 不下发浏览器）；
 - 后续客户信息查询接口挂在这里，前端统一走 /api。
 
+统一约定（两个基础设施，与业务路由无关）：
+- request_id：每次请求分配一个 12 位短 id，响应头 X-Request-Id 回写，
+  同时由 RequestIdFilter 注入每一行日志，排障时按该值即可定位单次请求；
+- 全局异常兜底：未被 router 接住的异常统一记完整堆栈，前端只收到
+  「服务内部错误」+ request_id，不泄露表名、路径等内部细节。
+
 启动：`python scripts/run_api.py`，默认 127.0.0.1:8000。
 """
 
@@ -13,10 +19,11 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
+from app.api.request_context import new_request_id, set_request_id
 from app.api.routers import (
     billing,
     call_history,
@@ -73,7 +80,50 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # 让浏览器端也能读到 request_id，报障时可直接把它念给运维
+    expose_headers=["X-Request-Id"],
 )
+
+
+@app.middleware("http")
+async def attach_request_id(request: Request, call_next):
+    """为每次请求分配 request_id，并回写到响应头。
+
+    优先复用调用方传入的 X-Request-Id（便于前端、网关、压测工具自行串联），
+    缺省时生成新的。长度截断到 64，避免脏头把日志行撑爆。
+
+    这里**故意不 reset** contextvar：call_next 抛异常时 finally 会先于异常处理器
+    执行，一旦 reset，exception_handler 里就读不到 id 了。ASGI 每个请求由独立
+    task 承载，上下文随 task 结束回收，不会串到下一个请求。
+    """
+    rid = (request.headers.get("X-Request-Id") or "").strip()[:64]
+    rid = rid or new_request_id()
+    set_request_id(rid)
+    request.state.request_id = rid
+
+    response = await call_next(request)
+    response.headers["X-Request-Id"] = rid
+    return response
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception(request: Request, exc: Exception) -> JSONResponse:
+    """未预期异常的最终兜底：记完整堆栈，只回一句人话 + request_id。
+
+    只接管所有 router 都没处理过的异常，HTTPException 仍走 FastAPI 原有逻辑，
+    现有 14 个 router 的 detail 文案与状态码不受影响。
+    detail 保持字符串类型，前端 parseResponse 读 body.detail 的既有逻辑无需改动。
+    """
+    rid = getattr(request.state, "request_id", "") or new_request_id()
+    set_request_id(rid)
+    log.exception(
+        "未处理异常 request_id=%s %s %s", rid, request.method, request.url.path
+    )
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "服务内部错误，请稍后重试", "request_id": rid},
+        headers={"X-Request-Id": rid},
+    )
 
 app.include_router(dashboard.router)
 app.include_router(billing.router)

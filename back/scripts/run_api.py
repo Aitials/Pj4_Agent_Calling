@@ -18,12 +18,16 @@ sys.path.insert(0, str(PROJECT_ROOT))
 import uvicorn  # noqa: E402
 
 from app.core.config import STATE_DIR, get_env  # noqa: E402
+from app.api.request_context import RequestIdFilter  # noqa: E402
 from app.profiles.bootstrap import register_builtin_adapters  # noqa: E402
 from app.profiles.registry import validate_profile_version  # noqa: E402
 
 
 def setup_logging() -> None:
-    """根日志同时写终端与 api.log，uvicorn 访问日志走同一套 handler。"""
+    """根日志同时写终端与 api.log，uvicorn 访问日志走同一套 handler。
+
+    格式里带 [request_id]：HTTP 请求内是真实 id，启动/后台线程显示 "-"。
+    """
     from logging.handlers import RotatingFileHandler
 
     log_dir = STATE_DIR / "logs"
@@ -35,12 +39,20 @@ def setup_logging() -> None:
         encoding="utf-8",
     )
     formatter = logging.Formatter(
-        "%(asctime)s %(levelname)s %(name)s %(message)s"
+        "%(asctime)s %(levelname)s [%(request_id)s] %(name)s %(message)s"
     )
-    file_handler.setFormatter(formatter)
+    # format 里含 %(request_id)s，每条 record 都必须被补上该属性，否则 handler
+    # 会因 KeyError 静默丢掉整条日志。过滤器只能挂在 handler 上——挂在 logger 上
+    # 不会作用于子 logger 向 root 传播的记录，uvicorn 的访问日志就会 KeyError。
+    request_filter = RequestIdFilter()
+    stream_handler = logging.StreamHandler()
+    for handler in (stream_handler, file_handler):
+        handler.setFormatter(formatter)
+        handler.addFilter(request_filter)
+
     root = logging.getLogger()
     root.setLevel(logging.INFO)
-    root.addHandler(logging.StreamHandler())
+    root.addHandler(stream_handler)
     root.addHandler(file_handler)
     # log_config=None 时 uvicorn 不再跑自带 dictConfig，这些 logger 保留上面的
     # handler 并向 root 传播，访问日志因此同样落入 api.log

@@ -17,7 +17,7 @@ log = logging.getLogger("call_task_import_api")
 
 router = APIRouter(prefix="/api/call-task-imports", tags=["call-task-imports"])
 
-TEMPLATE_NAME = "一知名单导入模板.xlsx"
+TEMPLATE_NAME = "名单导入模板.xlsx"
 
 
 class SubjectImportIn(BaseModel):
