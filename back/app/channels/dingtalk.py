@@ -53,13 +53,14 @@ MAX_SEEN_IDS = 500
 _SEEN_TTL_SECONDS = 600.0
 _WEBHOOK_TIMEOUT_SECONDS = 5.0
 
-# ===== AI 卡片流式参数（2026-11-25 实测校准）=====
-CARD_MIN_INTERVAL = 0.6       # 两次推流的最小间隔（秒）
-CARD_MIN_CHARS = 20           # 单次推流的最少新增字数
-CARD_MAX_UPDATES = 80         # 单张卡片最多推流次数
-CARD_MAX_SECONDS = 120.0      # 单张卡片最长推流时长
-CARD_HINT_INTERVAL = 8.0      # 无内容时的进度提示间隔
-CARD_SLOW_THRESHOLD = 1.0     # 单次推流超过该耗时视为网络慢
+# ===== AI 卡片流式参数（2026-12-14 改：AND→OR 双阈值 + 更灵敏的节奏）=====
+# 钉钉每应用每接口 20 QPS 限流；当前基准 8 QPS 留足安全余量
+CARD_MIN_INTERVAL = 0.15      # 两次推流的最小间隔（秒），0.15s ≈ 6.7 QPS
+CARD_MIN_CHARS = 8            # 单次推流的最少新增字数（与时间阈值 OR 关系，任一命中即推）
+CARD_MAX_UPDATES = 150        # 单张卡片最多推流次数（阈值降低后上限相应提高）
+CARD_MAX_SECONDS = 180.0      # 单张卡片最长推流时长
+CARD_HINT_INTERVAL = 6.0      # 首字前的进度提示间隔
+CARD_SLOW_THRESHOLD = 0.8     # 单次推流超过该耗时视为网络慢（降阈值后同步调低）
 CARD_RECOVER_STREAK = 2       # 连续正常多少次后恢复推流间隔
 CARD_FAIL_LIMIT = 3           # 连续失败多少次后放弃卡片、改用文本兜底
 CARD_DRAIN_SECONDS = 10.0     # 收尾前等待在途推流落地的最长时间
@@ -263,9 +264,13 @@ class _AnswerCard:
                 ):
                     # 达到上限后停止中间推流；收尾会用「全量 + finalize」补齐
                     break
-                if now - self._last_push < self._interval:
-                    break
-                if len(text) - len(self._sent) < self._min_chars:
+
+                # OR 双阈值：时间窗到了 或 字数够了，任一命中即推。
+                # 两个都没命中才等待。时间窗到了保证节奏不过慢，
+                # 字数够了保证 LLM 吐字快时立刻响应。
+                elapsed = now - self._last_push
+                added = len(text) - len(self._sent)
+                if elapsed < self._interval and added < self._min_chars:
                     break
 
                 if not await self._push(text):
@@ -989,14 +994,14 @@ class DingtalkChannel(Channel):
             raise RuntimeError("钉钉按钮卡片创建失败")
 
         markdown = str(card.get("markdown") or "")
-        # 正文只由流式通道渲染：先推一次全量并 finalize，再切完成态，
-        # 否则卡片只有标题和按钮、正文为空。
-        if markdown.strip():
-            await asyncio.to_thread(instance.ai_streaming_final, markdown)
-            if not getattr(instance, "last_stream_ok", True):
-                raise RuntimeError("钉钉按钮卡片正文推送失败")
 
-        await asyncio.to_thread(instance.ai_finish, markdown, buttons)
+        # 非流式整体渲染：同时填入 msgContent 与 staticMsgContent，
+        # 直接 ai_finish 一次 PUT 完成。完全绕开 streamCard 打字机通道，
+        # 避免一次性全量 markdown 被钉钉客户端逐字打字。
+        # （方向 A：SDK 原生 update/ai_finish 非流式路径）
+        instance.markdown = markdown
+        instance.static_markdown = markdown
+        await asyncio.to_thread(instance.ai_finish, markdown=None, button_list=buttons)
         if not getattr(instance, "last_update_ok", True):
             raise RuntimeError("钉钉按钮卡片内容更新失败")
 

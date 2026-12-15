@@ -7,6 +7,7 @@ accessToken 有效期 7200 秒，必须缓存并提前刷新；
 
 from __future__ import annotations
 
+import collections
 import json
 import logging
 import threading
@@ -29,6 +30,40 @@ HTTP_TIMEOUT_SECONDS = 5.0
 TOKEN_SAFETY_SECONDS = 300.0
 # 单聊批量发送每次最多 20 人
 SINGLE_CHAT_BATCH = 20
+
+# ===== AI 卡片推流接口全局滑动窗口限速 =====
+# 钉钉每应用每接口 20 QPS，留足安全余量设 8；
+# 进程内所有 stream_card 调用共用此窗口，避免多并发卡片叠加撞限流
+STREAM_QPS_LIMIT = 8
+_STREAM_CALLS: collections.deque[float] = collections.deque()
+_STREAM_LOCK = threading.Lock()
+
+
+def _wait_stream_slot() -> None:
+    """阻塞到拿到一个 stream_card 调用槽位（全局 8 QPS）。
+
+    用时间戳 deque 做滑动窗口，超过 STREAM_QPS_LIMIT 就 sleep 到最早那次过期。
+    最坏情况 sleep ~1s，对用户体验可忽略；但保证所有推流调用加起来不会撞限流。
+    """
+    with _STREAM_LOCK:
+        now = time.monotonic()
+        # 清理 1 秒前的调用记录
+        while _STREAM_CALLS and _STREAM_CALLS[0] < now - 1.0:
+            _STREAM_CALLS.popleft()
+        if len(_STREAM_CALLS) >= STREAM_QPS_LIMIT:
+            # 最早那次调用过期还剩多少秒，就 sleep 多少；
+            # pop 腾出一个位置，再把"预期释放时刻"塞回去避免重排
+            wait_until = _STREAM_CALLS.popleft() + 1.0
+            _STREAM_CALLS.append(wait_until)
+        else:
+            wait_until = now
+            _STREAM_CALLS.append(now)
+
+    # 锁外 sleep，不阻塞其他线程拿锁
+    wait = wait_until - time.monotonic()
+    if wait > 0.001:
+        time.sleep(wait)
+
 
 _token: dict[str, float | str] = {"value": "", "expires_at": 0.0}
 _token_lock = threading.Lock()
@@ -272,9 +307,13 @@ def stream_card(
 
     finalize=True 用于收尾：钉钉侧只有收到结束标记才会停止打字机，
     并以此段内容作为正文最终形态。
+
+    入口处走全局滑动窗口限速（8 QPS），保证多并发卡片叠加也不会撞
+    钉钉 20 QPS 限流。
     """
     if not card_instance_id:
         return False
+    _wait_stream_slot()
     return _card_request(
         "PUT",
         "/v1.0/card/streaming",
