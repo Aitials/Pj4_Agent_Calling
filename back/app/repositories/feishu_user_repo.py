@@ -8,25 +8,36 @@ import pymysql
 
 from app.db.mysql import DatabaseError, connect
 
-MEMBER_COLUMNS = ["open_id", "union_id", "name", "en_name", "department_names", "is_deleted"]
+MEMBER_COLUMNS = [
+    "open_id",
+    "union_id",
+    "name",
+    "en_name",
+    "department_names",
+    "is_deleted",
+]
 
 _UPSERT_SQL = """
 INSERT INTO `feishu_user`
-  (`open_id`, `union_id`, `name`, `en_name`, `mobile_visible`, `is_agent`,
+  (`open_id`, `union_id`, `name`, `en_name`, `mobile_visible`,
+   `department_ids`, `department_names`, `is_agent`,
    `status`, `is_deleted`, `synced_at`, `raw_json`)
 VALUES
-  (%(open_id)s, %(union_id)s, %(name)s, %(en_name)s, %(mobile_visible)s, %(is_agent)s,
+  (%(open_id)s, %(union_id)s, %(name)s, %(en_name)s, %(mobile_visible)s,
+   %(department_ids_json)s, %(department_names)s, %(is_agent)s,
    %(status)s, 0, NOW(), %(raw_json)s)
 ON DUPLICATE KEY UPDATE
-  `union_id`       = VALUES(`union_id`),
-  `name`           = VALUES(`name`),
-  `en_name`        = VALUES(`en_name`),
-  `mobile_visible` = VALUES(`mobile_visible`),
-  `is_agent`       = VALUES(`is_agent`),
-  `status`         = VALUES(`status`),
-  `is_deleted`     = 0,
-  `synced_at`      = NOW(),
-  `raw_json`       = VALUES(`raw_json`)
+  `union_id`         = VALUES(`union_id`),
+  `name`             = VALUES(`name`),
+  `en_name`          = VALUES(`en_name`),
+  `mobile_visible`   = VALUES(`mobile_visible`),
+  `department_ids`   = VALUES(`department_ids`),
+  `department_names` = VALUES(`department_names`),
+  `is_agent`         = VALUES(`is_agent`),
+  `status`           = VALUES(`status`),
+  `is_deleted`       = 0,
+  `synced_at`        = NOW(),
+  `raw_json`         = VALUES(`raw_json`)
 """
 
 
@@ -37,7 +48,11 @@ def _wrap_db_error(exc: pymysql.MySQLError, action: str) -> DatabaseError:
 
 
 def upsert_users(users: list[dict]) -> int:
-    """批量写入/更新成员，返回处理条数。open_id 冲突时覆盖字段并恢复 is_deleted=0。"""
+    """批量写入/更新成员，返回处理条数。open_id 冲突时覆盖字段并恢复 is_deleted=0。
+
+    输入字典字段：open_id / union_id / name / en_name / mobile_visible /
+    is_agent / status / department_ids / department_names / raw
+    """
     if not users:
         return 0
 
@@ -47,6 +62,10 @@ def upsert_users(users: list[dict]) -> int:
         if not open_id:
             continue
         raw = user.get("raw") or {}
+        dept_ids = user.get("department_ids") or []
+        dept_json = json.dumps(dept_ids, ensure_ascii=False) if dept_ids else None
+        dept_names = user.get("department_names") or None
+
         rows.append(
             {
                 "open_id": open_id,
@@ -54,6 +73,8 @@ def upsert_users(users: list[dict]) -> int:
                 "name": user.get("name") or None,
                 "en_name": user.get("en_name") or None,
                 "mobile_visible": 1 if user.get("mobile_visible") else 0,
+                "department_ids_json": dept_json,
+                "department_names": dept_names,
                 "is_agent": 1 if user.get("is_agent") else 0,
                 "status": int(user.get("status") or 0),
                 "raw_json": (
@@ -162,3 +183,37 @@ def count_members() -> int:
             return int(row.get("c") or 0)
     except pymysql.MySQLError as exc:
         raise _wrap_db_error(exc, "统计成员") from exc
+
+
+def list_members(page: int = 1, size: int = 20, keyword: str = "") -> dict:
+    """分页查询在职成员，返回 {total, rows}。keyword 为空时返回全量列表。"""
+    page = max(1, int(page or 1))
+    size = max(1, min(int(size or 20), 200))
+    keyword = (keyword or "").strip()
+
+    columns = "`open_id`, `name`, `department_names`, `is_deleted`, `synced_at`"
+    where_parts = ["`is_deleted` = 0"]
+    params: list = []
+
+    if keyword:
+        where_parts.append("(`name` LIKE %s OR `open_id` LIKE %s)")
+        like = f"%{keyword}%"
+        params.extend([like, like])
+
+    where_sql = " AND ".join(where_parts)
+    base_sql = f"FROM `feishu_user` WHERE {where_sql}"
+
+    conn = connect()
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute(f"SELECT COUNT(*) AS c {base_sql}", params)
+            total = int((cur.fetchone() or {}).get("c") or 0)
+
+            cur.execute(
+                f"SELECT {columns} {base_sql} ORDER BY `name` LIMIT %s OFFSET %s",
+                (*params, size, (page - 1) * size),
+            )
+            rows = list(cur.fetchall())
+        return {"total": total, "rows": rows}
+    except pymysql.MySQLError as exc:
+        raise _wrap_db_error(exc, "分页查询通讯录") from exc

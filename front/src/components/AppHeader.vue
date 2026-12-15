@@ -45,7 +45,11 @@ function selectModule(key) {
         <span class="calling-icon"><IconCustomerService /></span>
         正在呼叫 <b>0</b>
       </div>
-      <span class="entry"><IconDesktop /> 企业</span>
+      <span
+        class="entry"
+        :class="{ active: activeModule === 'enterprise' }"
+        @click="selectModule('enterprise')"
+      ><IconDesktop /> 企业</span>
       <span class="icon-btn"><IconNotification /></span>
       <span class="icon-btn"><IconBarChart /></span>
       <span class="icon-btn"><IconMore /></span>
@@ -152,6 +156,10 @@ function selectModule(key) {
   align-items: center;
   gap: 4px;
   cursor: pointer;
+}
+
+.entry.active {
+  color: var(--primary);
 }
 
 .icon-btn {

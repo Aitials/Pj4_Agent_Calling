@@ -9,12 +9,16 @@ import Settings from '../views/Settings.vue'
 import CustomerProfile from '../views/CustomerProfile.vue'
 import FieldManage from '../views/FieldManage.vue'
 import ImportData from '../views/ImportData.vue'
+import EnterpriseHome from '../views/EnterpriseHome.vue'
+import Contacts from '../views/Contacts.vue'
+import Sales from '../views/Sales.vue'
 
 /** 一级模块 -> 默认落点（从未访问过该模块时使用） */
 export const MODULE_DEFAULT = {
   'call-center': '/call-center/home',
   customer: '/customer/profile',
-  fields: '/fields/manage'
+  fields: '/fields/manage',
+  enterprise: '/enterprise/info'
 }
 
 /** 模块记忆（切换模块时回上次子页）使用的 localStorage key */
@@ -38,6 +42,11 @@ export const routes = [
   // ---------------- 字段管理 ----------------
   { path: '/fields/manage', component: FieldManage, meta: { module: 'fields', menu: 'field-manage' } },
   { path: '/fields/import', component: ImportData, meta: { module: 'fields', menu: 'data-import' } },
+
+  // ---------------- 企业 ----------------
+  { path: '/enterprise/info', component: EnterpriseHome, meta: { module: 'enterprise', menu: 'enterprise-info' } },
+  { path: '/enterprise/contacts', component: Contacts, meta: { module: 'enterprise', menu: 'enterprise-contacts' } },
+  { path: '/enterprise/sales', component: Sales, meta: { module: 'enterprise', menu: 'enterprise-sales' } },
 
   // 未知 hash 一律回落首页
   { path: '/:pathMatch(.*)*', redirect: MODULE_DEFAULT['call-center'] }

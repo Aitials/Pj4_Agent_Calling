@@ -30,11 +30,13 @@ from app.api.routers import (
     call_stats,
     call_task_imports,
     call_tasks,
+    contact,
     dashboard,
     imports,
     logs,
     model_config,
     profile_field,
+    sales,
     settings,
     subjects,
     token_balance,
@@ -139,6 +141,8 @@ app.include_router(imports.router)
 app.include_router(call_history.router)
 app.include_router(logs.router)
 app.include_router(settings.router)
+app.include_router(contact.router)
+app.include_router(sales.router)
 
 
 @app.get("/api/health")

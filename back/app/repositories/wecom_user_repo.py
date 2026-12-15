@@ -109,6 +109,40 @@ def count_members() -> int:
         raise _wrap_error(exc, "统计企微成员") from exc
 
 
+def list_members(page: int = 1, size: int = 20, keyword: str = "") -> dict:
+    """分页查询企微成员，返回 {total, rows}。keyword 为空时返回全量列表。"""
+    page = max(1, int(page or 1))
+    size = max(1, min(int(size or 20), 200))
+    keyword = str(keyword or "").strip()
+
+    columns = "`open_user_id`, `userid`, `name`, `source`, `last_seen_at`"
+    where_parts: list[str] = []
+    params: list = []
+
+    if keyword:
+        where_parts.append("(`name` LIKE %s OR `open_user_id` LIKE %s OR `userid` LIKE %s)")
+        like = f"%{keyword}%"
+        params.extend([like, like, like])
+
+    where_sql = f"WHERE {' AND '.join(where_parts)}" if where_parts else ""
+    base_sql = f"FROM `wecom_user` {where_sql}".strip()
+
+    conn = connect()
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute(f"SELECT COUNT(*) AS c {base_sql}", params)
+            total = int((cur.fetchone() or {}).get("c") or 0)
+
+            cur.execute(
+                f"SELECT {columns} {base_sql} ORDER BY `last_seen_at` DESC LIMIT %s OFFSET %s",
+                (*params, size, (page - 1) * size),
+            )
+            rows = list(cur.fetchall())
+        return {"total": total, "rows": rows}
+    except pymysql.MySQLError as exc:
+        raise _wrap_error(exc, "分页查询企微成员") from exc
+
+
 # ---------------------------------------------------------------------------
 # 出站队列：给「没有长连接」的进程（分析、脚本）投递零散消息
 # ---------------------------------------------------------------------------

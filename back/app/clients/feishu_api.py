@@ -20,6 +20,7 @@ import lark_oapi as lark
 from lark_oapi.api.contact.v3 import (
     BatchGetIdUserRequest,
     BatchGetIdUserRequestBody,
+    GetUserRequest,
     ListUserRequest,
 )
 from lark_oapi.api.im.v1 import (
@@ -138,10 +139,60 @@ def resolve_open_id_by_mobile(mobile: str) -> str | None:
     return found[0]["open_id"] if found else None
 
 
-def list_all_users(page_size: int = 50) -> list[dict]:
+def _get_user_detail(open_id: str) -> dict | None:
+    """调 contact.v3.user.get，拿到 department_path / department_ids。
+    404 直接返回 None（成员已离职 / 不在可见范围），其他错误继续抛出。
+    """
+    request = (
+        GetUserRequest.builder()
+        .user_id_type("open_id")
+        .user_id(open_id)
+        .build()
+    )
+    response = _get_client().contact.v3.user.get(request)
+    if response.success():
+        return response.data.user if response.data else None
+    # 230013 不在可见范围 / 404 用户不存在：静默跳过
+    if response.code in (230013, 230020):
+        return None
+    log.warning("user.get 失败 open_id=%s code=%s msg=%s", open_id, response.code, response.msg)
+    return None
+
+
+def _extract_departments(user_obj: Any) -> tuple[list[str], str]:
+    """从 user.get 返回对象里提取 (open_department_ids 列表, "部门路径名" 字符串)。
+
+    department_path 是飞书预解析好的完整路径列表，如 [总公司, 技术部]。
+    部门名用中文优先（department_name.name），缺省再尝试 i18n_name.zh_cn / en_us。
+    """
+    ids: list[str] = []
+    raw_ids = getattr(user_obj, "department_ids", None) or []
+    for dep_id in raw_ids:
+        if dep_id:
+            ids.append(str(dep_id))
+
+    path_names: list[str] = []
+    dep_path = getattr(user_obj, "department_path", None) or []
+    for dep_detail in dep_path:
+        dep_name_obj = getattr(dep_detail, "department_name", None)
+        if dep_name_obj and getattr(dep_name_obj, "name", None):
+            path_names.append(dep_name_obj.name)
+            continue
+        i18n = getattr(dep_name_obj, "i18n_name", None)
+        if i18n:
+            zh = getattr(i18n, "zh_cn", None) or getattr(i18n, "zh-CN", None)
+            en = getattr(i18n, "en_us", None) or getattr(i18n, "en-US", None)
+            path_names.append(zh or en or "")
+
+    dept_str = " / ".join(p for p in path_names if p)
+    return ids, dept_str
+
+
+def list_all_users(page_size: int = 50, enrich_departments: bool = True) -> list[dict]:
     """拉取应用通讯录可见范围内的全部成员，自动翻页。
 
-    注意：列表接口不返回 department_ids，部门需按 open_id 单独查询。
+    enrich_departments=True 时，对每个 open_id 再调一次 user.get 拿 department_ids /
+    department_names（列表接口本身不返回部门）。成员较多时这一步会显著增加耗时。
     """
     page_size = max(1, min(int(page_size or 50), 50))
     users: list[dict] = []
@@ -186,6 +237,26 @@ def list_all_users(page_size: int = 50) -> list[dict]:
         if not data.has_more or not page_token:
             break
 
+    if not enrich_departments or not users:
+        return users
+
+    log.info("正在补全 %d 个成员的部门信息（逐个 user.get）…", len(users))
+    ok = 0
+    skip = 0
+    for entry in users:
+        open_id = entry.get("open_id")
+        if not open_id:
+            continue
+        detail = _get_user_detail(open_id)
+        if detail is None:
+            skip += 1
+            continue
+        dep_ids, dep_str = _extract_departments(detail)
+        entry["department_ids"] = dep_ids
+        entry["department_names"] = dep_str or None
+        ok += 1
+
+    log.info("部门补全完成：成功 %d，跳过 %d", ok, skip)
     return users
 
 

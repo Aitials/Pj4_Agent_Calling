@@ -47,6 +47,14 @@ const moduleConfig = {
       { key: 'field-manage', label: '字段管理', icon: IconSettings },
       { key: 'data-import', label: '数据导入', icon: IconFile }
     ]
+  },
+  enterprise: {
+    title: '企业',
+    items: [
+      { key: 'enterprise-info', label: '企业信息', icon: IconUserGroup },
+      { key: 'enterprise-contacts', label: '通讯录', icon: IconUser },
+      { key: 'enterprise-sales', label: '销售名单', icon: IconUser }
+    ]
   }
 }
 
