@@ -332,6 +332,16 @@ def _in_working_window(job: dict, now: datetime) -> bool:
     return current >= start or current <= end
 
 
+def _intent_code(key) -> int | None:
+    """意向等级键归一化：OpenAPI 返回字母 A-N，Cookie 返回数字 0-13。"""
+    text = str(key).strip().upper()
+    if text.isdigit():
+        return int(text)
+    if len(text) == 1 and "A" <= text <= "Z":
+        return ord(text) - ord("A")
+    return None
+
+
 def _intent_rows(stats: dict) -> list[dict]:
     counts = stats.get("intentLevel") or {}
     names = {
@@ -345,10 +355,10 @@ def _intent_rows(stats: dict) -> list[dict]:
         count = _int(value)
         if count <= 0:
             continue
-        code = _int(key)
+        code = _intent_code(key)
         rows.append(
             {
-                "name": names.get(code, f"{code} 级"),
+                "name": names.get(code, f"{key} 级"),
                 "count": count,
                 "share": (count / total * 100) if total else 0.0,
             }

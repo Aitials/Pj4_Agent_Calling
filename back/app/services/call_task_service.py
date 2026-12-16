@@ -1,13 +1,16 @@
 """呼叫任务服务：列表、详情、创建、编辑、启动、暂停。
 
 接口来源：
-- 列表  GET   /apiEngine/robotCallJob/listForCollection（Cookie）
-- 详情  GET   /apiEngine/robotCallJob/getById（Cookie）
-- 统计  GET   /apiEngine/callStats/callJobFullStatsInfo（Cookie）
-- 创建  POST  /apiEngine/robotCallJob/create（Cookie）
-- 编辑  PATCH /apiEngine/robotCallJob/modify（Cookie）
+- 列表  GET   /apiOpen/v1/job/getJobs（openapi）
+- 进度  POST  /apiOpen/v1/job/getJobStatsInfoList（openapi）
+- 详情  GET   /apiOpen/v1/job/getJobDetail（openapi）
+- 统计  GET   /apiOpen/v1/job/getJobStats（openapi）
+- 查重  GET   /apiOpen/v1/job/getJobs?name=（openapi）
+- 创建  POST  /apiOpen/v1/job/create（openapi）
 - 启动  POST  /apiOpen/v1/job/start（openapi）
 - 暂停  POST  /apiOpen/v1/job/pause（openapi）
+- 编辑  PATCH /apiEngine/robotCallJob/modify（Cookie，暂保留）
+- 未呼/已呼/过滤/短信明细/操作日志等其他标签页暂保留 Cookie
 """
 
 from __future__ import annotations
@@ -34,7 +37,9 @@ LIST_TTL = 30
 DETAIL_TTL = 60
 PAUSABLE_STATUSES = {"IN_PROCESS", "IN_QUEUE", "RUNNABLE"}
 VERSION_KEY = "calltask:version"
-LIST_CACHE_VERSION = "v2"
+LIST_CACHE_VERSION = "v3"
+DETAIL_CACHE_VERSION = "v2"
+OPENAPI_SCAN_MAX_PAGES = 10
 
 # 一知 statusSet 是“包含”语义，不传会连已归档一起返回；
 # 这里显式列出除 ARCHIVED 外的全部有效状态，让 totalElements 也不含归档。
@@ -268,13 +273,22 @@ def _normalize_folder(row: dict) -> dict:
 
 def _normalize_task(row: dict) -> dict:
     status = str(row.get("status") or "")
+    task_count = row.get("taskCount")
+    if isinstance(task_count, dict):
+        total_tasks = _int(task_count.get("taskTotal"))
+        completed_tasks = _int(task_count.get("taskCompleted"))
+        filtered_tasks = _int(task_count.get("filteredTask"))
+    else:
+        total_tasks = _int(task_count)
+        completed_tasks = 0
+        filtered_tasks = 0
     return {
         "id": _int(row.get("robotCallJobId")),
         "name": row.get("name") or f"任务-{row.get('robotCallJobId')}",
         "status": status,
         "status_label": status_label(status),
         "dialog_flow_name": row.get("dialogFlowName") or "",
-        "task_count": _int(row.get("taskCount")),
+        "task_count": total_tasks,
         "robot_count": _int(row.get("robotCount")),
         "create_time": row.get("createTime") or "",
         "next_start": row.get("nextStartDatetime") or "",
@@ -282,9 +296,25 @@ def _normalize_task(row: dict) -> dict:
         "creator": row.get("createUserName") or "",
         "priority": _int(row.get("priority")),
         "folder_id": str(row.get("folderId") or ""),
+        "task_total": total_tasks,
+        "task_completed": completed_tasks,
+        "task_filtered": filtered_tasks,
+        "progress_text": (
+            f"{completed_tasks}/{total_tasks}" if total_tasks else ""
+        ),
         "can_start": status in STARTABLE_TASK_STATUSES,
         "can_pause": status in PAUSABLE_STATUSES,
     }
+
+
+def _intent_code(key) -> int | None:
+    """意向等级键归一化：OpenAPI 返回字母 A-N，Cookie 返回数字 0-13。"""
+    text = str(key).strip().upper()
+    if text.isdigit():
+        return int(text)
+    if len(text) == 1 and "A" <= text <= "Z":
+        return ord(text) - ord("A")
+    return None
 
 
 def _intent_rows(stats: dict) -> list[dict]:
@@ -300,10 +330,10 @@ def _intent_rows(stats: dict) -> list[dict]:
         count = _int(value)
         if count <= 0:
             continue
-        code = _int(key)
+        code = _intent_code(key)
         rows.append(
             {
-                "name": names.get(code, f"{code} 级"),
+                "name": names.get(code, f"{key} 级"),
                 "count": count,
                 "share": round(count / total * 100, 1) if total else 0.0,
             }
@@ -498,6 +528,46 @@ def _normalize_detail(data: dict, stats: dict) -> dict:
     }
 
 
+def _openapi_status_values(status_key: str) -> list[str]:
+    raw = (STATUS_FILTERS.get(status_key) or ("", ""))[0]
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+def _openapi_scan_jobs(
+    keyword: str, allowed_statuses: set[str] | None
+) -> list[dict]:
+    """逐页扫描 OpenAPI 任务列表，供多状态/文件夹过滤的本地分页使用。"""
+    rows: list[dict] = []
+    for page in range(1, OPENAPI_SCAN_MAX_PAGES + 1):
+        params: dict = {"pageNum": page, "pageSize": 100}
+        if keyword:
+            params["name"] = keyword
+        data = tanyibot_openapi.get("/apiOpen/v1/job/getJobs", params=params) or {}
+        content = data.get("content") or []
+        for row in content:
+            if not isinstance(row, dict) or not row.get("robotCallJobId"):
+                continue
+            status = str(row.get("status") or "")
+            if status == "ARCHIVED":
+                continue
+            if allowed_statuses is not None and status not in allowed_statuses:
+                continue
+            rows.append(row)
+        if page >= _int(data.get("pages") or 1) or not content:
+            break
+    return rows
+
+
+def _sort_jobs(rows: list[dict], order_type: str) -> None:
+    if order_type == "LAST_EDIT_TIME":
+        rows.sort(
+            key=lambda row: str(row.get("lastEditTime") or row.get("createTime") or ""),
+            reverse=True,
+        )
+    else:
+        rows.sort(key=lambda row: str(row.get("createTime") or ""), reverse=True)
+
+
 def list_tasks(
     *,
     page: int = 1,
@@ -511,69 +581,86 @@ def list_tasks(
     page = max(1, int(page or 1))
     page_size = max(1, min(100, int(page_size or 20)))
     status_key = (status or "ALL").upper()
-    status_set = (STATUS_FILTERS.get(status_key) or ("", ""))[0]
     order = order_type if order_type in ORDER_TYPES else "CREATE_TIME"
+    keyword_clean = (keyword or "").strip()
 
     key = (
         f"calltask:list:{LIST_CACHE_VERSION}:{_version()}:{page}:{page_size}:{status_key}:"
-        f"{folder_id or ''}:{order}:{(keyword or '').strip()}"
+        f"{folder_id or ''}:{order}:{keyword_clean}"
     )
     if refresh:
         cache.delete(key)
 
     def loader() -> dict:
-        data = tanyibot.get(
-            "/apiEngine/robotCallJob/listForCollection",
-            params={
-                "enableTop": "false",
-                "folderId": folder_id or "",
-                "name": (keyword or "").strip(),
-                "statusSet": status_set,
-                "orderType": order,
-                "jobIds": "",
-                "systemType": SYSTEM_TYPE,
-                "pageNum": page,
-                "pageSize": page_size,
-            },
-        ) or {}
-        info = data.get("simplePageInfo") or {}
+        status_values = _openapi_status_values(status_key)
+        # 多状态分组或按文件夹筛选时，OpenAPI 旧版 getJobs 无对应参数：
+        # 逐页扫描后本地过滤并分页；其他情况直接服务端分页。
+        use_local_page = bool(folder_id) or (
+            status_key != "ALL" and len(status_values) > 1
+        )
+        if use_local_page:
+            allowed = None if status_key == "ALL" else set(status_values)
+            rows = _openapi_scan_jobs(keyword_clean, allowed)
+            if folder_id:
+                rows = [
+                    row for row in rows if str(row.get("folderId") or "") == str(folder_id)
+                ]
+            _sort_jobs(rows, order)
+            total_items = len(rows)
+            total_pages = (
+                (total_items + page_size - 1) // page_size if total_items else 0
+            )
+            page_rows = rows[(page - 1) * page_size : page * page_size]
+        else:
+            params: dict = {"pageNum": page, "pageSize": page_size}
+            if keyword_clean:
+                params["name"] = keyword_clean
+            if status_key != "ALL" and len(status_values) == 1:
+                params["status"] = status_values[0]
+            data = tanyibot_openapi.get("/apiOpen/v1/job/getJobs", params=params) or {}
+            page_rows = [
+                row
+                for row in (data.get("content") or [])
+                if isinstance(row, dict) and row.get("robotCallJobId")
+            ]
+            total_items = _int(data.get("totalElements"))
+            total_pages = _int(data.get("pages"))
+
         items = [
             _normalize_task(row)
-            for row in (info.get("content") or [])
-            if isinstance(row, dict) and row.get("robotCallJobId")
+            for row in page_rows
+            if str(row.get("status") or "") != "ARCHIVED"
         ]
-        items = [item for item in items if item["status"] != "ARCHIVED"]
 
         stats_map = {}
         if items:
             try:
-                stats_map = tanyibot.post(
-                    "/apiEngine/robotCallJob/getJobStatsInfoList",
-                    [item["id"] for item in items],
+                stats_map = tanyibot_openapi.post(
+                    "/apiOpen/v1/job/getJobStatsInfoList",
+                    json_body=[str(item["id"]) for item in items],
                 ) or {}
             except Exception as exc:  # noqa: BLE001 进度失败不阻断列表
                 log.warning("拉取任务进度失败：%s", exc)
         for item in items:
             stats = stats_map.get(str(item["id"])) or {}
-            total_tasks = _int(stats.get("taskTotal"))
-            completed = _int(stats.get("taskCompleted"))
-            item["task_total"] = total_tasks
-            item["task_completed"] = completed
-            item["task_filtered"] = _int(stats.get("filteredTask"))
-            item["progress_text"] = f"{completed}/{total_tasks}" if total_tasks else ""
+            if stats:
+                total_tasks = _int(stats.get("taskTotal"))
+                completed = _int(stats.get("taskCompleted"))
+                item["task_total"] = total_tasks
+                item["task_completed"] = completed
+                item["task_filtered"] = _int(stats.get("filteredTask"))
+                item["progress_text"] = (
+                    f"{completed}/{total_tasks}" if total_tasks else ""
+                )
 
         return {
             "items": items,
             "page": page,
             "page_size": page_size,
-            "total": _int(info.get("totalElements")),
-            "pages": _int(info.get("pages")),
-            "folders": [
-                _normalize_folder(row)
-                for row in (data.get("folders") or [])
-                if isinstance(row, dict)
-            ],
-            "job_count": _int(data.get("jobCnt")),
+            "total": total_items,
+            "pages": total_pages,
+            "folders": [],
+            "job_count": total_items,
         }
 
     data, hit = cache.get_or_load(key, loader, LIST_TTL)
@@ -590,17 +677,26 @@ def _fetch_raw(job_id: int) -> dict:
     return data
 
 
+def _detail_cache_key(job_id: int) -> str:
+    return f"calltask:detail:{DETAIL_CACHE_VERSION}:{job_id}"
+
+
 def get_task(job_id: int, refresh: bool = False) -> dict:
     job_id = int(job_id)
-    key = f"calltask:detail:{job_id}"
+    key = _detail_cache_key(job_id)
     if refresh:
         cache.delete(key)
 
     def loader() -> dict:
-        data = _fetch_raw(job_id)
-        stats = tanyibot.get(
-            "/apiEngine/callStats/callJobFullStatsInfo",
-            params={"robotCallJobId": job_id, "systemType": SYSTEM_TYPE},
+        data = tanyibot_openapi.get(
+            "/apiOpen/v1/job/getJobDetail",
+            params={"robotCallJobId": job_id},
+        ) or {}
+        if not data.get("robotCallJob"):
+            raise ValueError(f"任务 {job_id} 不存在或无权访问")
+        stats = tanyibot_openapi.get(
+            "/apiOpen/v1/job/getJobStats",
+            params={"robotCallJobId": job_id},
         ) or {}
         return {"task": _normalize_detail(data, stats)}
 
@@ -1048,14 +1144,30 @@ def _prepare_create_payload(payload: dict) -> dict:
     }
 
 
+def _openapi_job_name_exists(name: str) -> bool:
+    """OpenAPI 名称查重：getJobs 支持 name 模糊搜索，这里做精确比对。"""
+    target = (name or "").strip()
+    if not target:
+        return False
+    for page in range(1, 6):
+        data = tanyibot_openapi.get(
+            "/apiOpen/v1/job/getJobs",
+            params={"name": target, "pageNum": page, "pageSize": 100},
+        ) or {}
+        rows = data.get("content") or []
+        for row in rows:
+            if isinstance(row, dict) and str(row.get("name") or "").strip() == target:
+                return True
+        if page >= _int(data.get("pages") or 1) or not rows:
+            break
+    return False
+
+
 def create_task(payload: dict) -> dict:
     """网页端创建任务：走官方开放接口 /apiOpen/v1/job/create。"""
     values = _prepare_create_payload(payload)
     try:
-        name_exists = tanyibot.get(
-            "/apiEngine/robotCallJob/checkName",
-            params={"name": values["name"], "systemType": SYSTEM_TYPE},
-        )
+        name_exists = _openapi_job_name_exists(values["name"])
     except Exception as exc:  # noqa: BLE001
         # 查重失败不阻断创建，官方创建接口仍会校验名称唯一性
         log.warning("任务名称查重失败，继续创建：%s", exc)
@@ -1142,7 +1254,7 @@ def update_task(job_id: int, payload: dict) -> dict:
     }
     tanyibot.request("PATCH", "/apiEngine/robotCallJob/modify", json_body=body)
     _bump_version()
-    cache.delete(f"calltask:detail:{job_id}")
+    cache.delete(_detail_cache_key(job_id))
     return {"id": job_id, "message": "任务已更新", "name": values["name"]}
 
 
@@ -1159,7 +1271,7 @@ def start_task(job_id: int) -> dict:
 
     tanyibot_openapi.post("/apiOpen/v1/job/start", json_body={"robotCallJobId": job_id})
     _bump_version()
-    cache.delete(f"calltask:detail:{job_id}")
+    cache.delete(_detail_cache_key(job_id))
     latest = get_task(job_id, refresh=True)["task"]
     return {"changed": True, "status": latest["status"], "message": "启动指令已提交"}
 
@@ -1175,6 +1287,6 @@ def pause_task(job_id: int) -> dict:
 
     tanyibot_openapi.post("/apiOpen/v1/job/pause", json_body={"robotCallJobId": job_id})
     _bump_version()
-    cache.delete(f"calltask:detail:{job_id}")
+    cache.delete(_detail_cache_key(job_id))
     latest = get_task(job_id, refresh=True)["task"]
     return {"changed": True, "status": latest["status"], "message": "暂停指令已提交"}

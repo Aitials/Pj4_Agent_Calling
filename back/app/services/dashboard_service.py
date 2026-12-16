@@ -4,18 +4,24 @@
 - HTTP 接口 `GET /api/dashboard/summary`（网页版看板）
 - Agent 工具 `query_aicc_dashboard`（聊天渠道文本报表）
 
-数据来源仍是 `/active-callout-center/homePage` 对应的 4 组一知接口，
+数据来源：
+- 最近任务列表已切换到 OpenAPI `job/getJobs`；
+- KPI / 意向分布 / 状态趋势 / 坐席统计暂保留 Cookie 接口，
+  各块独立容错，单个数据块失败时返回空默认值，不影响其他块展示。
 缓存沿用 `app.core.cache`，默认 10 分钟。
 """
 
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from app.clients import tanyibot
+from app.clients import tanyibot, tanyibot_openapi
 from app.core import cache
 from app.core.aicc_enums import TASK_STATUS_LABELS
+
+log = logging.getLogger("dashboard_service")
 
 SYSTEM_TYPE = "CALL_OUT"
 DATE_FMT = "%Y-%m-%d"
@@ -110,16 +116,12 @@ def load_robots() -> dict:
 
 
 def load_jobs(page_size: int = 20) -> dict:
+    """最近任务列表：已切 OpenAPI `job/getJobs`。"""
     return _load(
-        "aicc:dash:jobs",
-        lambda: tanyibot.get(
-            "/apiEngine/callStatsIndex/indexJobInfo",
-            params={
-                "pageNum": 1,
-                "pageSize": page_size,
-                "jobStatus": "",
-                "systemType": SYSTEM_TYPE,
-            },
+        "aicc:dash:jobs:v2",
+        lambda: tanyibot_openapi.get(
+            "/apiOpen/v1/job/getJobs",
+            params={"pageNum": 1, "pageSize": page_size},
         )
         or {},
     )
@@ -129,8 +131,13 @@ def _job_row(row: dict) -> dict:
     status = str(row.get("status") or "")
     progress = row.get("taskProgress")
     if progress is None:
-        total = to_int(row.get("taskTotal") or row.get("totalTask"))
-        done = to_int(row.get("taskTotalCompleted") or row.get("completedTask"))
+        task_count = row.get("taskCount")
+        if isinstance(task_count, dict):
+            total = to_int(task_count.get("taskTotal"))
+            done = to_int(task_count.get("taskCompleted"))
+        else:
+            total = to_int(row.get("taskTotal") or row.get("totalTask"))
+            done = to_int(row.get("taskTotalCompleted") or row.get("completedTask"))
         progress = (done / total * 100) if total else 0
     return {
         "id": to_int(row.get("robotCallJobId") or row.get("id")),
@@ -147,21 +154,39 @@ def _job_row(row: dict) -> dict:
     }
 
 
+def _safe_block(name: str, loader, default, degraded: list[str]):
+    """单块数据独立容错：失败时记录降级并返回空默认值。"""
+    try:
+        data = loader()
+        return data if isinstance(data, type(default)) else default
+    except Exception as exc:  # noqa: BLE001
+        log.warning("看板数据块降级 %s：%s", name, exc)
+        degraded.append(name)
+        return default
+
+
 def build_summary(
     start: date,
     end: date,
     trend_start: date | None = None,
     trend_end: date | None = None,
 ) -> dict:
-    """按页面口径汇总看板数据；KPI 与趋势可以各自使用不同日期区间。"""
+    """按页面口径汇总看板数据；KPI 与趋势可以各自使用不同日期区间。
+
+    各数据块独立容错：最近任务走 OpenAPI，其余暂保留 Cookie；
+    Cookie 不可用时对应块返回空默认值，整体接口不再直接 502。
+    """
     trend_start = trend_start or start
     trend_end = trend_end or end
+    degraded: list[str] = []
 
-    stats = load_stats(start, end)
-    intent = load_intent(start, end)
-    trend = load_trend(trend_start, trend_end)
-    robots = load_robots()
-    jobs_page = load_jobs()
+    stats = _safe_block("kpi", lambda: load_stats(start, end), {}, degraded)
+    intent = _safe_block("intent", lambda: load_intent(start, end), {}, degraded)
+    trend = _safe_block(
+        "trend", lambda: load_trend(trend_start, trend_end), [], degraded
+    )
+    robots = _safe_block("robots", load_robots, {}, degraded)
+    jobs_page = _safe_block("jobs", load_jobs, {}, degraded)
 
     free = to_int(robots.get("freeRobotCount"))
     used = to_int(robots.get("usedRobotCount"))
@@ -207,6 +232,7 @@ def build_summary(
             if isinstance(row, dict)
         ],
         "job_total": to_int(jobs_page.get("totalElements")),
+        "degraded_blocks": degraded,
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     }
 

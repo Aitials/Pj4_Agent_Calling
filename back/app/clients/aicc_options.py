@@ -151,19 +151,38 @@ def staff_groups() -> list[dict]:
     )
 
 
+def _paged_openapi_get(path: str, params: dict | None = None) -> list[dict]:
+    items: list[dict] = []
+    for page in range(1, MAX_PAGES + 1):
+        query = dict(params or {})
+        query.update({"pageNum": page, "pageSize": PAGE_SIZE})
+        data = tanyibot_openapi.get(path, params=query) or {}
+        rows = data.get("content") or []
+        items.extend(row for row in rows if isinstance(row, dict))
+        if page >= int(data.get("pages") or 1) or not rows:
+            break
+    return items
+
+
 def white_groups() -> list[dict]:
+    """客户白名单组：已切 OpenAPI customerWhiteGroup 接口。"""
     return _options(
         "aicc:opts:white_groups",
         lambda: [
             {
-                "id": int(row.get("customerBlackGroupId") or 0),
-                "name": row.get("name") or f"客户分组-{row.get('customerBlackGroupId')}",
+                "id": int(
+                    row.get("customerWhiteGroupId")
+                    or row.get("customerBlackGroupId")
+                    or 0
+                ),
+                "name": row.get("name")
+                or f"客户分组-{row.get('customerWhiteGroupId') or row.get('customerBlackGroupId')}",
                 "status": row.get("type") or "",
             }
-            for row in _paged_get(
-                "/aiccWeb/rcs/customerBlackGroup/selectCustomerBlackGroupPageList"
+            for row in _paged_openapi_get(
+                "/apiOpen/v1/customerWhiteGroup/selectCustomerWhiteGroupPageList"
             )
-            if row.get("customerBlackGroupId")
+            if row.get("customerWhiteGroupId") or row.get("customerBlackGroupId")
         ],
     )
 
