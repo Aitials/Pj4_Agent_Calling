@@ -22,3 +22,4 @@ front/dist/
 /钉钉渠道开发计划.md
 /卡片连点失效-改动方案与进度.md
 /.trae/
+/back/scripts/openapi_probe.py
