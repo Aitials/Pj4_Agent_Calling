@@ -14,14 +14,11 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
-from datetime import datetime
-from pathlib import Path
 
-from app.core.config import REPO_ROOT, STATE_DIR, get_env
+from app.core import env_store
+from app.core.config import STATE_DIR, get_env
 from app.services.balance_service import detect_provider, mask_key
 
-ENV_PATH = REPO_ROOT / ".env"
 BACKUP_DIR = STATE_DIR / "env_backups"
 MAX_BACKUPS = 5
 
@@ -58,52 +55,13 @@ def read_config() -> dict:
     }
 
 
-def _backup_env() -> None:
-    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
-    shutil.copy2(ENV_PATH, BACKUP_DIR / f".env.{stamp}.bak")
-    backups = sorted(BACKUP_DIR.glob(".env.*.bak"))
-    for old in backups[:-MAX_BACKUPS]:
-        try:
-            old.unlink()
-        except OSError:
-            pass
-
-
 def _write_env(updates: dict) -> None:
-    if not ENV_PATH.exists():
-        raise ValueError("未找到 .env 文件")
-
-    with open(ENV_PATH, "r", encoding="utf-8", newline="") as handle:
-        content = handle.read()
-
-    eol = "\r\n" if "\r\n" in content else "\n"
-    lines = content.splitlines()
-    remaining = dict(updates)
-    output: list[str] = []
-
-    for line in lines:
-        matched = None
-        for key in updates:
-            if line.startswith(f"{key}="):
-                matched = key
-                break
-        if matched:
-            output.append(f"{matched}={updates[matched]}")
-            remaining.pop(matched, None)
-        else:
-            output.append(line)
-
-    for key, value in remaining.items():
-        output.append(f"{key}={value}")
-
-    new_content = eol.join(output).rstrip(eol) + eol
-    _backup_env()
-
-    tmp_path = ENV_PATH.parent / ".env.tmp"
-    with open(tmp_path, "w", encoding="utf-8", newline="") as handle:
-        handle.write(new_content)
-    os.replace(tmp_path, ENV_PATH)
+    env_store.update_env_values(
+        updates,
+        backup=True,
+        backup_dir=BACKUP_DIR,
+        max_backups=MAX_BACKUPS,
+    )
 
 
 def save_config(base_url: str, model: str, api_key: str) -> dict:

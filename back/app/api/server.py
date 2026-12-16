@@ -43,6 +43,7 @@ from app.api.routers import (
     token_balance,
     token_usage,
 )
+from app.clients import tanyibot
 from app.core.config import get_env
 from app.services import aicc_list_import, excel_import
 
@@ -59,6 +60,13 @@ async def lifespan(_app: FastAPI):
         aicc_list_import.cleanup()
     except Exception:  # noqa: BLE001
         log.exception("任务名单导入模块启动清理失败")
+    try:
+        if not tanyibot.cookie_configured():
+            log.warning(
+                "AICC_COOKIE 为空或未配置，一知 Cookie 接口将不可用，请手动更新 .env"
+            )
+    except Exception:  # noqa: BLE001
+        log.exception("检查 AICC_COOKIE 状态失败")
     yield
 
 
@@ -149,7 +157,11 @@ app.include_router(enterprise.router)
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"status": "ok"}
+    try:
+        cookie_configured = tanyibot.cookie_configured()
+    except Exception:  # noqa: BLE001
+        cookie_configured = False
+    return {"status": "ok", "aicc_cookie_configured": cookie_configured}
 
 
 _LOGVIEW_HTML = Path(__file__).with_name("logview.html")

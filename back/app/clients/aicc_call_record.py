@@ -51,6 +51,7 @@ def _request(
     retry_login: bool = True,
 ) -> Any:
     headers = _headers(json_body is not None)
+    used_cookie = headers.get("Cookie", "")
     with httpx.Client(
         base_url=tanyibot.BASE_URL,
         timeout=45,
@@ -79,7 +80,18 @@ def _request(
         return payload.get("data")
 
     if retry_login and code == 400 and "未登录" in message:
-        log.info("通话记录接口 Cookie 已失效，重新登录")
+        new_cookie = tanyibot.reload_cookie_from_env()
+        if new_cookie and new_cookie != used_cookie:
+            log.info("通话记录接口 Cookie 已失效，检测到 .env 新 Cookie，直接重试一次")
+            return _request(
+                method,
+                path,
+                params=params,
+                json_body=json_body,
+                form_data=form_data,
+                retry_login=False,
+            )
+        log.info("通话记录接口 Cookie 已失效，尝试自动重新登录")
         tanyibot.login()
         return _request(
             method,
