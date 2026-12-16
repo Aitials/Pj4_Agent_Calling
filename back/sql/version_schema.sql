@@ -11,6 +11,7 @@ SET NAMES utf8mb4;
 -- ---------- feishu_user ----------
 CREATE TABLE IF NOT EXISTS `feishu_user` (
   `open_id` varchar(64) NOT NULL COMMENT '用户在本应用内的 open_id，主键',
+  `person_id` bigint unsigned DEFAULT NULL COMMENT '人员主表 person.id',
   `union_id` varchar(64) DEFAULT NULL COMMENT '跨应用用户标识',
   `name` varchar(64) DEFAULT NULL COMMENT '姓名',
   `en_name` varchar(64) DEFAULT NULL COMMENT '英文名',
@@ -28,7 +29,8 @@ CREATE TABLE IF NOT EXISTS `feishu_user` (
   KEY `idx_name` (`name`),
   KEY `idx_union_id` (`union_id`),
   KEY `idx_is_deleted` (`is_deleted`),
-  KEY `idx_synced_at` (`synced_at`)
+  KEY `idx_synced_at` (`synced_at`),
+  KEY `idx_person_id` (`person_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='飞书成员通讯录本地缓存';
 
 -- ---------- customer_contact ----------
@@ -285,23 +287,25 @@ CREATE TABLE IF NOT EXISTS `intent_level_rule` (
   UNIQUE KEY `uk_tag_code` (`intent_level_tag_id`,`intent_level_code`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='意向等级本地分级映射';
 
--- ---------- sales_assignee ----------
-CREATE TABLE IF NOT EXISTS `sales_assignee` (
-  `open_id` varchar(64) NOT NULL COMMENT '飞书 open_id',
-  `name` varchar(64) DEFAULT NULL COMMENT '销售姓名',
-  `enabled` tinyint(1) NOT NULL DEFAULT '1' COMMENT '是否参与轮转',
+-- ---------- person ----------
+CREATE TABLE IF NOT EXISTS `person` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT COMMENT '人员主键（跨渠道唯一）',
+  `open_id` varchar(64) DEFAULT NULL COMMENT '飞书 open_id（本应用维度，可空：可能只有企微/钉钉）',
+  `name` varchar(64) DEFAULT NULL COMMENT '姓名',
+  `enabled` tinyint(1) NOT NULL DEFAULT '1' COMMENT '是否参与派单轮转：1销售 0仅人员',
   `sort_order` int NOT NULL DEFAULT '0' COMMENT '轮转顺序，越小越靠前',
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   `dingtalk_userid` varchar(64) DEFAULT NULL COMMENT '钉钉明文 userId，仅派单用',
   `wecom_userid` varchar(64) DEFAULT NULL COMMENT '企微明文工号，仅派单用',
   `wecom_open_id` varchar(128) DEFAULT NULL COMMENT '企微机器人维度 ID（wot...），派单轮转用',
-  PRIMARY KEY (`open_id`),
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_open_id` (`open_id`),
   KEY `idx_enabled_sort` (`enabled`,`sort_order`),
   KEY `idx_dingtalk_userid` (`dingtalk_userid`),
   KEY `idx_wecom_userid` (`wecom_userid`),
   KEY `idx_wecom_open_id` (`wecom_open_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='销售名单';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='人员主表（销售是 enabled=1 的子集）';
 
 -- ---------- dispatch_assignee_cursor ----------
 CREATE TABLE IF NOT EXISTS `dispatch_assignee_cursor` (
@@ -462,6 +466,7 @@ CREATE TABLE IF NOT EXISTS `profile_field_definition` (
 -- ---------- dingtalk_user ----------
 CREATE TABLE IF NOT EXISTS `dingtalk_user` (
   `user_id` varchar(64) NOT NULL COMMENT '钉钉明文 userId，主键',
+  `person_id` bigint unsigned DEFAULT NULL COMMENT '人员主表 person.id',
   `union_id` varchar(64) DEFAULT NULL COMMENT '钉钉 unionId，创建待办用',
   `name` varchar(64) DEFAULT NULL COMMENT '姓名',
   `mobile` varchar(32) DEFAULT NULL COMMENT '手机号（权限允许时同步）',
@@ -478,12 +483,14 @@ CREATE TABLE IF NOT EXISTS `dingtalk_user` (
   KEY `idx_union_id` (`union_id`),
   KEY `idx_name` (`name`),
   KEY `idx_is_deleted` (`is_deleted`),
-  KEY `idx_synced_at` (`synced_at`)
+  KEY `idx_synced_at` (`synced_at`),
+  KEY `idx_person_id` (`person_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='钉钉成员通讯录本地缓存';
 
 -- ---------- wecom_user ----------
 CREATE TABLE IF NOT EXISTS `wecom_user` (
   `open_user_id` varchar(128) NOT NULL COMMENT '机器人维度用户 ID（wot...），收发消息都用它',
+  `person_id` bigint unsigned DEFAULT NULL COMMENT '人员主表 person.id',
   `userid` varchar(64) DEFAULT NULL COMMENT '明文工号，未配置自建应用时为空',
   `name` varchar(64) DEFAULT NULL COMMENT '姓名（有则记录）',
   `source` varchar(16) NOT NULL DEFAULT 'callback' COMMENT '来源：callback 首次对话 / manual 手工维护',
@@ -493,7 +500,8 @@ CREATE TABLE IF NOT EXISTS `wecom_user` (
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`open_user_id`),
   KEY `idx_userid` (`userid`),
-  KEY `idx_name` (`name`)
+  KEY `idx_name` (`name`),
+  KEY `idx_person_id` (`person_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='企业微信成员本地缓存（机器人维度 ID）';
 
 -- ---------- wecom_notify_outbox ----------

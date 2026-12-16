@@ -8,7 +8,7 @@
 
 本迁移做三件事：
     1. 新建 `wecom_user`：wot ID 为主键，可选明文工号，首次对话 upsert；
-    2. `sales_assignee` 增加 `wecom_open_id`：派单轮转按它取人；
+    2. `person`（原 sales_assignee）增加 `wecom_open_id`：派单轮转按它取人；
     3. 新建 `wecom_notify_outbox`：分析进程（无长连接）投递撤回提醒等
        零散消息，由 run_wecom 的通知 worker 代发。
 
@@ -30,11 +30,12 @@ from app.core.config import get_env  # noqa: E402
 
 USER_TABLE = "wecom_user"
 OUTBOX_TABLE = "wecom_notify_outbox"
-SALES_TABLE = "sales_assignee"
+SALES_TABLE = "person"
 
 USER_DDL = f"""
 CREATE TABLE IF NOT EXISTS `{USER_TABLE}` (
   `open_user_id` VARCHAR(128) NOT NULL                COMMENT '机器人维度用户 ID（wot...），收发消息都用它',
+  `person_id`    BIGINT UNSIGNED DEFAULT NULL         COMMENT '人员主表 person.id',
   `userid`       VARCHAR(64)  DEFAULT NULL            COMMENT '明文工号，未配置自建应用时为空',
   `name`         VARCHAR(64)  DEFAULT NULL            COMMENT '姓名（有则记录）',
   `source`       VARCHAR(16)  NOT NULL DEFAULT 'callback' COMMENT '来源：callback 首次对话 / manual 手工维护',
@@ -46,7 +47,8 @@ CREATE TABLE IF NOT EXISTS `{USER_TABLE}` (
 
   PRIMARY KEY (`open_user_id`),
   KEY `idx_userid` (`userid`),
-  KEY `idx_name` (`name`)
+  KEY `idx_name` (`name`),
+  KEY `idx_person_id` (`person_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
   COMMENT='企业微信成员本地缓存（机器人维度 ID）'
 """

@@ -1,6 +1,6 @@
 """钉钉待办工具：按销售名单定位 userId → 换 unionId → 创建待办。
 
-本期只支持 sales_assignee 名单内的销售，不依赖通讯录全量搜索权限。
+本期只支持 person 名单内的销售（enabled=1），不依赖通讯录全量搜索权限。
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ def _resolve_assignee(assignee: str) -> tuple[str, str, str]:
     if not rows:
         return "", "", (
             f"销售名单里没有找到「{text}」。"
-            "请确认姓名，或让管理员先维护 sales_assignee.dingtalk_userid。"
+            "请确认姓名，或让管理员先维护 person.dingtalk_userid。"
         )
     if len(rows) > 1:
         candidates = "\n".join(

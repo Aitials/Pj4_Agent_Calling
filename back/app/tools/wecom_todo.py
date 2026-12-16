@@ -5,7 +5,7 @@
     - 参与人是全量列表，创建时一次给全，后续改动会整体替换；
     - 描述上限 4000 **字节**（纯中文≈1333 字），客户端工具层已按字节截断。
 
-本期只支持 `sales_assignee` 名单内的销售，不依赖通讯录全量搜索权限。
+本期只支持 `person` 名单内的销售（enabled=1），不依赖通讯录全量搜索权限。
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ def _resolve_assignee(assignee: str) -> tuple[str, str, str]:
     if not rows:
         return "", "", (
             f"销售名单里没有找到「{text}」，或该销售还没配置企微 ID。"
-            "请让管理员先维护 sales_assignee.wecom_open_id（机器人维度 ID，wot 开头）。"
+            "请让管理员先维护 person.wecom_open_id（机器人维度 ID，wot 开头）。"
         )
     if len(rows) > 1:
         candidates = "\n".join(

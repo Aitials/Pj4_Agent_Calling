@@ -486,7 +486,7 @@ def check_assignees() -> None:
         log.info("%s 可派销售 %s 人", channel, count)
         if channel == CHANNEL and count == 0:
             log.error(
-                "当前 CHANNEL=%s 但没有可派销售，请先维护 sales_assignee", channel
+                "当前 CHANNEL=%s 但没有可派销售，请先维护 person", channel
             )
 
 

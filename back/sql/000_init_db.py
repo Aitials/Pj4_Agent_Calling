@@ -3,7 +3,7 @@
 执行内容：
     1. 自动创建业务库（库名取 .env 的 MYSQL_DATABASE，默认 agent_calling，utf8mb4）
     2. 依序执行 sql/ 下的公共建表脚本（0*.sql），每张表建好后终端输出提示
-    3. 执行 0*.sql 覆盖不到的结构迁移（031~035 的 .py 脚本），保证初始化结果与线上最终结构一致
+    3. 执行 0*.sql 覆盖不到的结构迁移（031~035、050 的 .py 脚本），保证初始化结果与线上最终结构一致
     4. 校验必需表与关键列，缺表缺列直接返回非 0
     5. 可重复执行：建表用 IF NOT EXISTS（已存在则跳过），迁移脚本自带信息模式判断
 
@@ -51,6 +51,7 @@ PY_MIGRATIONS = (
     "033_create_dingtalk_user",
     "034_alter_wecom_dispatch",
     "035_create_wecom_user",
+    "050_person_key",
 )
 
 # 上述迁移建出的表：不在 0*.sql 里，--recreate 时需一并清掉

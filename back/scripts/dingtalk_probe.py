@@ -20,7 +20,7 @@
     .venv\\Scripts\\python.exe back\\scripts\\dingtalk_probe.py --session-webhook "https://..."
 
 默认接收人：
-    sales_assignee 里 enabled=1 且 dingtalk_userid 非空的第一位（按 sort_order）。
+    person 里 enabled=1 且 dingtalk_userid 非空的第一位（按 sort_order）。
 
 副作用与边界：
     - 会真实发出单聊消息、卡片、待办，钉钉侧没有删除接口，跑完请手动清理；
@@ -298,7 +298,7 @@ def _pick_default_sales() -> tuple[str, str]:
     try:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT `dingtalk_userid`, `name` FROM `sales_assignee` "
+                "SELECT `dingtalk_userid`, `name` FROM `person` "
                 "WHERE `enabled` = 1 AND `dingtalk_userid` IS NOT NULL "
                 "  AND `dingtalk_userid` <> '' "
                 "ORDER BY `sort_order`, `dingtalk_userid` LIMIT 1"
@@ -308,7 +308,7 @@ def _pick_default_sales() -> tuple[str, str]:
         conn.close()
     if not row:
         raise SystemExit(
-            "sales_assignee 里没有填了 dingtalk_userid 的可派销售；请用 --user-id 指定"
+            "person 里没有填了 dingtalk_userid 的可派销售；请用 --user-id 指定"
         )
     return str(row["dingtalk_userid"]), str(row.get("name") or "")
 
@@ -341,7 +341,7 @@ def main() -> int:
     else:
         user_id, name = _pick_default_sales()
         ctx["user_id"] = user_id
-        ctx["target_note"] = f"sales_assignee 首位销售：{name or '(未命名)'}"
+        ctx["target_note"] = f"person 首位销售：{name or '(未命名)'}"
 
     print("=" * 78)
     print("钉钉渠道探针")

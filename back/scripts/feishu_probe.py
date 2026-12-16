@@ -18,7 +18,7 @@
         --resource-message-id om_xxx --resource-file-key img_xxx     # 补测第 11 项
 
 默认接收人：
-    sales_assignee 里 enabled=1 且 open_id 非空的第一位（按 sort_order）。
+    person 里 enabled=1 且 open_id 非空的第一位（按 sort_order）。
 
 副作用与边界：
     - 会真实发出测试文本、卡片、任务、附件，飞书侧没有删除接口，跑完请手动清理；
@@ -449,7 +449,7 @@ def _pick_default_sales() -> tuple[str, str]:
     try:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT `open_id`, `name` FROM `sales_assignee` "
+                "SELECT `open_id`, `name` FROM `person` "
                 "WHERE `enabled` = 1 AND `open_id` IS NOT NULL AND `open_id` <> '' "
                 "ORDER BY `sort_order`, `open_id` LIMIT 1"
             )
@@ -458,7 +458,7 @@ def _pick_default_sales() -> tuple[str, str]:
         conn.close()
     if not row:
         raise SystemExit(
-            "sales_assignee 里没有可派销售，无法自动选接收人；请先用 --open-id 指定"
+            "person 里没有可派销售，无法自动选接收人；请先用 --open-id 指定"
         )
     return str(row["open_id"]), str(row.get("name") or "")
 
@@ -501,7 +501,7 @@ def main() -> int:
     else:
         open_id, name = _pick_default_sales()
         ctx["open_id"] = open_id
-        ctx["target_note"] = f"sales_assignee 首位销售：{name or '(未命名)'}"
+        ctx["target_note"] = f"person 首位销售：{name or '(未命名)'}"
 
     print("=" * 78)
     print("飞书渠道探针")

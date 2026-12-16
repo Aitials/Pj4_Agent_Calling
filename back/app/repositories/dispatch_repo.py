@@ -22,7 +22,7 @@ _CHANNEL_COLUMNS = {
 
 
 def _channel_column(channel: str) -> tuple[str, str]:
-    """返回 (规范渠道名, sales_assignee 中对应的用户 ID 列)。"""
+    """返回 (规范渠道名, person 中对应的用户 ID 列)。"""
     name = (channel or "feishu").strip().lower()
     return name, _CHANNEL_COLUMNS.get(name, "open_id")
 
@@ -31,7 +31,7 @@ def list_enabled_assignees(channel: str = "feishu") -> list[dict]:
     """按渠道列出可参与轮转的销售，字段统一为 user_id / name。"""
     _, column = _channel_column(channel)
     sql = (
-        f"SELECT `{column}` AS `user_id`, `name` FROM `sales_assignee` "
+        f"SELECT `{column}` AS `user_id`, `name` FROM `person` "
         f"WHERE `enabled` = 1 AND `{column}` IS NOT NULL AND `{column}` <> '' "
         f"ORDER BY `sort_order`, `{column}`"
     )
@@ -59,7 +59,7 @@ def find_sales_by_name(
     escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     limit = max(1, min(int(limit or 10), 20))
     sql = (
-        f"SELECT `{column}` AS `user_id`, `name` FROM `sales_assignee` "
+        f"SELECT `{column}` AS `user_id`, `name` FROM `person` "
         f"WHERE `enabled` = 1 AND `{column}` IS NOT NULL "
         f"  AND `{column}` <> '' AND `name` LIKE %s "
         f"ORDER BY `sort_order`, `name` LIMIT %s"
@@ -113,7 +113,7 @@ def _next_assignee_locked(conn, channel: str, column: str) -> dict | None:
         last_user_id = row.get("last_open_id")
 
         cur.execute(
-            f"SELECT `{column}` AS `user_id`, `name` FROM `sales_assignee` "
+            f"SELECT `{column}` AS `user_id`, `name` FROM `person` "
             f"WHERE `enabled` = 1 AND `{column}` IS NOT NULL AND `{column}` <> '' "
             f"ORDER BY `sort_order`, `{column}`"
         )

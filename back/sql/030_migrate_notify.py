@@ -1,7 +1,7 @@
 """高意向通知相关表结构迁移（可重复执行）。
 
 执行内容：
-    1. 创建 intent_level_rule / sales_assignee / dispatch_assignee_cursor
+    1. 创建 intent_level_rule / person（原 sales_assignee，文件名保留）/ dispatch_assignee_cursor
     2. 把 dispatch_notice 唯一键从 (credit_code, assignee) 改为 (record_id, assignee)
     3. 补 retry_count / next_retry_at / notice_date 与重试索引
     4. 写入测试销售（024_seed_sales_assignee.sql）
@@ -144,7 +144,7 @@ def main() -> int:
                 )
                 print("  + 新增索引 idx_status_retry")
 
-            cur.execute("SELECT open_id, name FROM sales_assignee WHERE enabled = 1")
+            cur.execute("SELECT open_id, name FROM person WHERE enabled = 1")
             print("\n=== 4. 当前销售名单 ===")
             for row in cur.fetchall():
                 print(f"  - {row[0]}  {row[1] or ''}")

@@ -44,7 +44,7 @@ REQUIRED_TABLES = (
     "outbound_job",
     "phone_blocklist",
     "profile_field_definition",
-    "sales_assignee",
+    "person",
     "schema_migration_log",
     "subject",
     "subject_blocklist",

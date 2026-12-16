@@ -53,7 +53,7 @@ const moduleConfig = {
     items: [
       { key: 'enterprise-info', label: '企业信息', icon: IconUserGroup },
       { key: 'enterprise-contacts', label: '通讯录', icon: IconUser },
-      { key: 'enterprise-sales', label: '销售名单', icon: IconUser }
+      { key: 'enterprise-sales', label: '人员管理', icon: IconUser }
     ]
   }
 }

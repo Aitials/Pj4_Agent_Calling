@@ -1,16 +1,10 @@
-async function getJson(path, params = {}) {
-  const query = new URLSearchParams()
-  Object.entries(params).forEach(([key, value]) => {
-    if (value !== undefined && value !== null && value !== '') {
-      query.set(key, value)
-    }
-  })
-  const suffix = query.toString()
-  const res = await fetch(`${path}${suffix ? `?${suffix}` : ''}`, {
-    headers: { Accept: 'application/json' }
+async function requestJson(path, options = {}) {
+  const res = await fetch(path, {
+    headers: { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}) },
+    ...options
   })
   if (!res.ok) {
-    let message = '销售名单查询失败'
+    let message = '人员列表操作失败'
     try {
       const body = await res.json()
       if (body && body.detail) message = body.detail
@@ -23,5 +17,19 @@ async function getJson(path, params = {}) {
 }
 
 export function fetchSales({ keyword = '', page = 1, size = 20 } = {}) {
-  return getJson('/api/sales', { keyword, page, size })
+  const query = new URLSearchParams()
+  Object.entries({ keyword, page, size }).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') {
+      query.set(key, value)
+    }
+  })
+  const suffix = query.toString()
+  return requestJson(`/api/sales${suffix ? `?${suffix}` : ''}`)
+}
+
+export function updatePersonEnabled(personId, enabled) {
+  return requestJson(`/api/sales/${personId}/enabled`, {
+    method: 'PATCH',
+    body: JSON.stringify({ enabled: !!enabled })
+  })
 }

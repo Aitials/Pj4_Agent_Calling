@@ -1,7 +1,7 @@
 """v3.5：派单表增加企微工号列（可重复执行）。
 
 字段用途：
-    sales_assignee.wecom_userid   企微明文工号（userid），仅派单轮转与待办分派使用
+    person.wecom_userid           企微明文工号（userid），仅派单轮转与待办分派使用
                                   与对话记忆无关；未授权通讯录时由人工维护
 
 说明：
@@ -26,7 +26,7 @@ import pymysql  # noqa: E402
 
 from app.core.config import get_env  # noqa: E402
 
-SALES_TABLE = "sales_assignee"
+SALES_TABLE = "person"
 
 SALES_COLUMNS: dict[str, str] = {
     "wecom_userid": (

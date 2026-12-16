@@ -1,7 +1,7 @@
 """v3.3：派单表增加渠道维度，支持钉钉派单与待办（可重复执行）。
 
 字段用途：
-    sales_assignee.dingtalk_userid     钉钉明文 userId，仅派单轮转使用
+    person.dingtalk_userid             钉钉明文 userId，仅派单轮转使用
     dispatch_notice.channel            该条通知归属的渠道：feishu / dingtalk
     dispatch_notice.todo_id            钉钉待办 ID，建完立即回写，供重试跳过创建
     dispatch_assignee_cursor.channel   轮转游标按渠道独立，主键由 id 改为 channel
@@ -26,7 +26,7 @@ import pymysql  # noqa: E402
 
 from app.core.config import get_env  # noqa: E402
 
-SALES_TABLE = "sales_assignee"
+SALES_TABLE = "person"
 NOTICE_TABLE = "dispatch_notice"
 CURSOR_TABLE = "dispatch_assignee_cursor"
 

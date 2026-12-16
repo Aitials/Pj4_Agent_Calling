@@ -27,6 +27,7 @@ TABLE = "dingtalk_user"
 DDL = f"""
 CREATE TABLE IF NOT EXISTS `{TABLE}` (
   `user_id`          VARCHAR(64)  NOT NULL                COMMENT '钉钉明文 userId，主键',
+  `person_id`        BIGINT UNSIGNED DEFAULT NULL         COMMENT '人员主表 person.id',
   `union_id`         VARCHAR(64)  DEFAULT NULL            COMMENT '钉钉 unionId，创建待办用',
   `name`             VARCHAR(64)  DEFAULT NULL            COMMENT '姓名',
   `mobile`           VARCHAR(32)  DEFAULT NULL            COMMENT '手机号（权限允许时同步）',
@@ -45,7 +46,8 @@ CREATE TABLE IF NOT EXISTS `{TABLE}` (
   KEY `idx_union_id` (`union_id`),
   KEY `idx_name` (`name`),
   KEY `idx_is_deleted` (`is_deleted`),
-  KEY `idx_synced_at` (`synced_at`)
+  KEY `idx_synced_at` (`synced_at`),
+  KEY `idx_person_id` (`person_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
   COMMENT='钉钉成员通讯录本地缓存'
 """
