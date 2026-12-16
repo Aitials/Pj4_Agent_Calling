@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -34,40 +33,24 @@ CALL_STATUS = {
 def build_markdown(record: dict, analysis: dict, profile: dict | None) -> str:
     """生成简报正文。三份数据缺失时用占位符，保证结构稳定。"""
     company = _company(record, profile)
-    version = analysis.get("version") or 1
     lines = [
         f"# 客户分析简报 · {company}",
         "",
-        f"- 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
-        f"- 分析版本：v{version}",
-        f"- 通话记录：{record.get('record_id') or '-'}",
-        "",
-        "## 一、客户与主体",
+        "## 一、客户与通话概况",
         f"- 主体名称：{company}",
-        f"- 档案版本：{_text((profile or {}).get('version'))}",
         f"- 联系电话：{_text(record.get('customer_phone'))}",
-        f"- 历史外呼：{int((profile or {}).get('call_times') or 0)} 次",
-        "",
-        "## 二、通话概况",
-        f"- 通话时间：{_dt(record.get('call_time'))}",
-        f"- 通话时长：{record.get('duration') or 0} 秒（{record.get('chat_round') or 0} 轮）",
         f"- 通话状态：{CALL_STATUS.get(str(record.get('call_status') or ''), _text(record.get('call_status')))}",
         f"- 一知意向：{_text(record.get('supplier_level'))}"
         f"（tag {record.get('intent_level_tag_id')} / code {record.get('intent_level_code')}）",
-        f"- 挂断方：{_text(record.get('hangup_by'))}",
         f"- 录音链接：{_text(record.get('record_url'))}",
         "",
-        "## 三、AI 分析结论",
+        "## 二、AI 分析与跟进建议",
         f"- 意向等级：{INTENT_LABELS.get(str(analysis.get('intent_level') or '').upper(), _text(analysis.get('intent_level')))}",
         f"- 判定理由：{_text(analysis.get('reason'))}",
-        f"- 客户原话：{_text(analysis.get('quote'))}",
     ]
     lines.extend(_bullets("客户需求", analysis.get("customer_needs")))
     lines.extend(_bullets("客户关注点", analysis.get("concerns")))
     lines.extend(_bullets("客户异议", analysis.get("objections")))
-    lines.extend(_bullets("意向判断依据", analysis.get("intent_evidence")))
-
-    lines.extend(["", "## 四、销售跟进话术"])
     opening = _text(analysis.get("opening"), "")
     if opening:
         lines.append(f"**开场话术**：{opening}")
@@ -80,7 +63,7 @@ def build_markdown(record: dict, analysis: dict, profile: dict | None) -> str:
     if best_at:
         lines.append(f"**建议联系时间**：{best_at}")
 
-    lines.extend(["", "## 五、完整对话转写", ""])
+    lines.extend(["", "## 三、完整对话转写", ""])
     transcript = str(record.get("asr_transcript") or "").strip()
     lines.append(transcript or "（无转写）")
     lines.append("")
@@ -174,12 +157,6 @@ def _as_list(value: Any) -> list[str]:
 def _text(value: Any, default: str = "-") -> str:
     text = str(value or "").strip()
     return text or default
-
-
-def _dt(value: Any) -> str:
-    if isinstance(value, (datetime, date)):
-        return value.strftime("%Y-%m-%d %H:%M")
-    return _text(value)
 
 
 def _sanitize(value: str) -> str:
