@@ -633,8 +633,8 @@ onBeforeUnmount(stopPolling)
             </a-table>
 
             <div v-if="previewResult.errors?.length" class="error-list">
-              <h4>错误示例（前 50 条）</h4>
-              <div v-for="(item, index) in previewResult.errors" :key="index" class="error-line">
+              <h4>错误示例（前 10 条）</h4>
+              <div v-for="(item, index) in previewResult.errors.slice(0, 10)" :key="index" class="error-line">
                 第 {{ item.row }} 行：{{ item.reason }}
               </div>
             </div>
@@ -727,11 +727,11 @@ onBeforeUnmount(stopPolling)
           </div>
 
           <div class="error-list">
-            <h4>错误明细（最多展示 200 条）</h4>
+            <h4>错误明细（最多展示 10 条）</h4>
             <a-table
               v-if="detail.errors?.length"
               :columns="errorColumns"
-              :data="detail.errors"
+              :data="detail.errors.slice(0, 10)"
               :pagination="false"
               size="small"
               class="inner-table"

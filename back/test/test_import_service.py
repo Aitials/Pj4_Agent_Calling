@@ -115,6 +115,55 @@ class EvaluateTest(unittest.TestCase):
         self.assertEqual(result["blacklist_count"], 1)
         self.assertEqual(result["sample"][0]["external_id"], "A1")
 
+    def test_multi_phone_columns_and_landline_ignored(self) -> None:
+        headers = ["信用代码", "企业名称", "有效手机号", "更多电话"]
+        mapping = {
+            "header_row": 1,
+            "external_id": 0,
+            "subject_name": 1,
+            "phone_primary": 2,
+            "phone_extra": 3,
+            "custom_fields": {},
+            "empty_tokens": ["-", ""],
+        }
+        rows = [
+            ["B1", "甲公司", "13800000001;13900000002", "13900000002;13700000003;0668-1234567"],
+            ["B2", "乙公司", "-", "13600000004;06681234567"],
+            ["B3", "丙公司", "-", "0668-1234567"],
+            ["B4", "丁公司", "0668-7654321", "13500000005"],
+        ]
+        with mock.patch.object(
+            excel_import, "_path_by_token", return_value=Path("demo.xlsx")
+        ), mock.patch.object(
+            excel_import, "_read_sheet", return_value=(headers, rows)
+        ), mock.patch.object(
+            excel_import.subject_repo, "get_field_definitions", return_value=[]
+        ), mock.patch.object(
+            excel_import.import_repo, "fetch_subject_keys", return_value={}
+        ), mock.patch.object(
+            excel_import.import_repo, "load_phone_owners", return_value={}
+        ), mock.patch.object(
+            excel_import.import_repo, "load_blocked_phones", return_value=set()
+        ):
+            result = excel_import.evaluate("DEMO_V1", "a" * 32, mapping)
+
+        valid = {row["external_id"]: row["phones"] for row in result["valid_rows"]}
+        self.assertEqual(
+            [phone["phone"] for phone in valid["B1"]],
+            ["13800000001", "13900000002", "13700000003"],
+        )
+        self.assertEqual(
+            [phone["phone"] for phone in valid["B2"]], ["13600000004"]
+        )
+        self.assertEqual(
+            [phone["phone"] for phone in valid["B4"]], ["13500000005"]
+        )
+        self.assertTrue(valid["B1"][0]["is_primary"])
+        self.assertFalse(valid["B1"][1]["is_primary"])
+        self.assertTrue(valid["B2"][0]["is_primary"])
+        self.assertNotIn("B3", valid)
+        self.assertEqual(result["invalid_count"], 1)
+
 
 class ExecuteTest(unittest.TestCase):
     def test_partial_status_and_lock_release(self) -> None:

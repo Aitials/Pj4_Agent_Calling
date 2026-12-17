@@ -1,7 +1,9 @@
 """通用 Excel 导入服务：解析、校验、异步执行与进度。
 
 规则：
-    - external_id / subject_name / 主号码必填，缺失行计无效；
+    - external_id / subject_name / 手机号必填，缺失行计无效；
+    - 主号码列有多个号码时首个作为主号码，其余与更多号码列合并录入；
+    - 仅接收 11 位手机号，固话等非手机号忽略；主号码列无手机号时从更多号码列取首个；
     - 只接收已启用的字段定义，值按 data_type 校验转换；
     - 号码已属于其他主体时跳过并计入冲突；
     - 命中号码黑名单照常导入，仅计数（派单闸门仍会拦截）；
@@ -33,7 +35,7 @@ ALLOWED_SUFFIXES = {".xlsx", ".xlsm"}
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_IMPORT_ROWS = 50000
 PREVIEW_SAMPLE = 10
-PREVIEW_ERRORS = 50
+PREVIEW_ERRORS = 10
 ERROR_LIMIT = 2000
 TOKEN_TTL_HOURS = 24
 WRITE_CHUNK = 500
@@ -43,6 +45,7 @@ _NAME_NAMES = ("企业名称", "公司名称", "客户名称", "主体名称", "
 _PHONE_NAMES = ("有效手机号", "手机号", "联系电话", "主号码", "电话", "phone")
 _EXTRA_NAMES = ("更多电话", "其他电话", "其他号码")
 _SPLIT_RE = re.compile(r"[,，;；/、|\s]+")
+_MOBILE_RE = re.compile(r"1\d{10}")
 _DEFAULT_EMPTY = ["-", "—", "/", ""]
 _TOKEN_RE = re.compile(r"[0-9a-f]{32}")
 _DATE_FORMATS = ("%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d", "%Y年%m月%d日", "%Y-%m-%d %H:%M:%S")
@@ -298,8 +301,14 @@ def _split_phones(value: str) -> list[str]:
     return [item for item in _SPLIT_RE.split(value) if item]
 
 
-def _phone_type(phone: str) -> str:
-    return "MOBILE" if len(phone) == 11 and phone.startswith("1") else "LANDLINE"
+def _extract_mobiles(value: str) -> list[str]:
+    """拆分并只保留 11 位手机号，固话等非手机号直接忽略。"""
+    result: list[str] = []
+    for item in _split_phones(value):
+        phone = normalize_phone(item)
+        if _MOBILE_RE.fullmatch(phone):
+            result.append(phone)
+    return result
 
 
 def evaluate(version: str, token: str, mapping_raw: Any) -> dict:
@@ -328,7 +337,8 @@ def evaluate(version: str, token: str, mapping_raw: Any) -> dict:
         row_no = mapping["header_row"] + offset + 1
         external_id = _clean(_cell(raw, mapping["external_id"]), empty_tokens)
         subject_name = _clean(_cell(raw, mapping["subject_name"]), empty_tokens)
-        phone_raw = _clean(_cell(raw, mapping["phone_primary"]), empty_tokens)
+        primary_raw = _clean(_cell(raw, mapping["phone_primary"]), empty_tokens)
+        extra_raw = _clean(_cell(raw, mapping["phone_extra"]), empty_tokens)
 
         if not external_id:
             invalid_count += 1
@@ -343,8 +353,12 @@ def evaluate(version: str, token: str, mapping_raw: Any) -> dict:
             errors.append({"row": row_no, "reason": f"文件内重复的外部标识：{external_id}"})
             continue
 
-        primary = normalize_phone(phone_raw)
-        if not primary:
+        numbers = list(
+            dict.fromkeys(
+                _extract_mobiles(primary_raw) + _extract_mobiles(extra_raw)
+            )
+        )
+        if not numbers:
             invalid_count += 1
             errors.append({"row": row_no, "reason": "主号码为空或格式不正确"})
             continue
@@ -370,28 +384,13 @@ def evaluate(version: str, token: str, mapping_raw: Any) -> dict:
 
         phones: list[dict] = [
             {
-                "phone": primary,
-                "phone_type": _phone_type(primary),
+                "phone": phone,
+                "phone_type": "MOBILE",
                 "contact_name": "",
-                "is_primary": True,
+                "is_primary": index == 0,
             }
+            for index, phone in enumerate(numbers)
         ]
-        extra_raw = _clean(_cell(raw, mapping["phone_extra"]), empty_tokens)
-        for item in _split_phones(extra_raw):
-            extra = normalize_phone(item)
-            if not extra:
-                errors.append({"row": row_no, "reason": f"更多电话无法识别：{item}"})
-                continue
-            if extra == primary or any(entry["phone"] == extra for entry in phones):
-                continue
-            phones.append(
-                {
-                    "phone": extra,
-                    "phone_type": _phone_type(extra),
-                    "contact_name": "",
-                    "is_primary": False,
-                }
-            )
 
         seen.add(external_id)
         all_phones.extend(entry["phone"] for entry in phones)
