@@ -1,0 +1,423 @@
+/* 商机分析模块公共样式（三个 Tab 共用，类名统一 biz- 前缀） */
+
+.biz-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.biz-alert {
+  margin-bottom: 12px;
+}
+
+.biz-filter {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 16px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.biz-filter-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.biz-filter-label {
+  color: var(--text-2);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.biz-filter-combo {
+  gap: 0;
+}
+
+.biz-type-select {
+  width: 108px;
+}
+
+.biz-object-select {
+  width: 230px;
+}
+
+.biz-date-range {
+  width: 250px;
+}
+
+.biz-province-select {
+  width: 200px;
+}
+
+/* 快捷时间：独立按钮，选中浅蓝底+蓝边框 */
+.biz-filter .quick-group.arco-radio-group-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: none;
+  background: transparent;
+}
+
+.biz-filter .quick-group .arco-radio-button {
+  height: 32px;
+  line-height: 30px;
+  min-width: 70px;
+  padding: 0 16px;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: #fff;
+  color: var(--text-1);
+  font-size: 14px;
+  text-align: center;
+}
+
+.biz-filter .quick-group .arco-radio-button::before {
+  display: none;
+}
+
+.biz-filter .quick-group .arco-radio-button.arco-radio-checked {
+  border-color: #1378f0;
+  background: #edf4fd;
+  color: #0074ff;
+  font-weight: 500;
+}
+
+/* 统计维度：相连的分段按钮 */
+.biz-filter .dim-group.arco-radio-group-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  border: none;
+  background: transparent;
+}
+
+.biz-filter .dim-group .arco-radio-button {
+  height: 28px;
+  line-height: 26px;
+  padding: 0 14px;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 0;
+  background: #fff;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.biz-filter .dim-group .arco-radio-button:first-child {
+  border-radius: 2px 0 0 2px;
+}
+
+.biz-filter .dim-group .arco-radio-button:last-child {
+  border-radius: 0 2px 2px 0;
+  margin-left: -1px;
+}
+
+.biz-filter .dim-group .arco-radio-button::before {
+  display: none;
+}
+
+.biz-filter .dim-group .arco-radio-button.arco-radio-checked {
+  position: relative;
+  z-index: 1;
+  border-color: #1378f0;
+  background: #edf4fd;
+  color: #0074ff;
+  font-weight: 500;
+}
+
+.biz-tip-icon {
+  color: #bdc2ce;
+  font-size: 14px;
+  vertical-align: -1px;
+  cursor: pointer;
+}
+
+.biz-max-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  font-size: 13px;
+  color: #575d6c;
+}
+
+.max-num {
+  padding: 0 2px;
+  color: #985dcd;
+  background: #f5e9ff;
+  line-height: 20px;
+}
+
+/* 归属地分析：按省份 / 按城市 切换 */
+.biz-mode-group {
+  display: flex;
+  width: 244px;
+  height: 32px;
+  padding: 2px;
+  margin-bottom: 16px;
+  background: #f1f1f1;
+  border-radius: 2px;
+}
+
+.biz-mode-group .mode-btn {
+  position: relative;
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  color: var(--text-2);
+  cursor: pointer;
+  user-select: none;
+}
+
+.biz-mode-group .mode-btn::after {
+  content: '';
+  position: absolute;
+  left: -1px;
+  width: 1px;
+  height: 14px;
+  background: var(--border);
+}
+
+.biz-mode-group .mode-btn:first-child::after {
+  display: none;
+}
+
+.biz-mode-group .mode-btn.active {
+  background: #fff;
+  border-radius: 2px;
+  color: #1d6cff;
+}
+
+.biz-mode-group .mode-btn.active::after {
+  display: none;
+}
+
+/* 内容卡片 */
+.biz-cards-row {
+  display: flex;
+  gap: 12px;
+  min-width: 0;
+}
+
+.biz-col-main {
+  flex: 8;
+  min-width: 0;
+}
+
+.biz-col-side {
+  flex: 5;
+  min-width: 0;
+}
+
+.biz-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: #fff;
+  border: 1px solid #f0f1f4;
+  border-radius: 4px;
+  box-shadow: 0 2px 4px rgba(203, 208, 219, 0.3);
+  overflow: hidden;
+}
+
+.biz-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 0;
+  min-height: 46px;
+}
+
+.biz-panel-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #2e3846;
+}
+
+.biz-panel-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 8px 8px;
+}
+
+.biz-ab-row {
+  margin-top: 12px;
+}
+
+.biz-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 220px;
+  color: #b4b9c6;
+  font-size: 13px;
+}
+
+/* 客户关注点 */
+.biz-concern-filter {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.biz-concern-filter .concern-btn {
+  color: #717580;
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.biz-concern-filter .concern-btn.active {
+  color: #1378f0;
+}
+
+.biz-concern-filter .concern-line {
+  width: 1px;
+  height: 14px;
+  margin: 0 12px;
+  background: #ccd0d9;
+}
+
+.biz-concern-list {
+  flex: 1;
+  min-height: 0;
+  padding: 12px 12px 8px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.biz-concern-item {
+  display: flex;
+  align-items: center;
+  margin-bottom: 20px;
+}
+
+.biz-concern-label {
+  flex-shrink: 0;
+  width: 125px;
+  margin-right: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #2e3846;
+  font-size: 13px;
+}
+
+.biz-concern-progress {
+  position: relative;
+  flex: 1;
+  height: 10px;
+  margin-right: 44px;
+  min-width: 0;
+}
+
+.biz-concern-bar {
+  height: 10px;
+  background: #4498fd;
+  opacity: 0.6;
+  border-radius: 10px;
+}
+
+.biz-concern-count {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #000;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* 词云 */
+.biz-wordcloud {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 380px;
+  overflow: hidden;
+}
+
+.biz-wordcloud .cloud-word {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  line-height: 1.1;
+  user-select: none;
+}
+
+/* 表格 */
+.biz-table .arco-table-th {
+  height: 50px;
+  padding: 0 10px;
+  background: rgba(239, 243, 250, 0.6);
+  color: #575d6c;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.biz-table .arco-table-td {
+  height: 52px;
+  padding: 0 10px;
+  color: #2e3846;
+  font-size: 14px;
+}
+
+.biz-table .arco-table-cell {
+  line-height: 20px;
+}
+
+.biz-table .arco-table-td:first-child,
+.biz-table .arco-table-th:first-child {
+  padding-left: 16px;
+}
+
+.biz-table .arco-table-container {
+  border: none;
+}
+
+.max-number {
+  padding: 0 2px;
+  color: #985dcd;
+  background: #f5e9ff;
+}
+
+.biz-header-tip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.biz-table-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 220px;
+  color: #b4b9c6;
+  font-size: 13px;
+}
+
+@media (max-width: 1200px) {
+  .biz-cards-row {
+    flex-direction: column;
+  }
+
+  .biz-col-main,
+  .biz-col-side {
+    flex: none;
+    width: 100%;
+  }
+}

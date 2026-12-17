@@ -4,6 +4,7 @@ import BillingHome from '../views/BillingHome.vue'
 import TokenUsage from '../views/TokenUsage.vue'
 import CallTasks from '../views/CallTasks.vue'
 import CallStats from '../views/CallStats.vue'
+import OpportunityAnalysis from '../views/OpportunityAnalysis.vue'
 import CallHistory from '../views/CallHistory.vue'
 import Settings from '../views/Settings.vue'
 import CustomerProfile from '../views/CustomerProfile.vue'
@@ -32,6 +33,7 @@ export const routes = [
   { path: '/call-center/call-task', component: CallTasks, meta: { module: 'call-center', menu: 'call-task' } },
   { path: '/call-center/history', component: CallHistory, meta: { module: 'call-center', menu: 'history' } },
   { path: '/call-center/call-stats', component: CallStats, meta: { module: 'call-center', menu: 'call-stats' } },
+  { path: '/call-center/opportunity', component: OpportunityAnalysis, meta: { module: 'call-center', menu: 'opportunity' } },
   { path: '/call-center/billing', component: BillingHome, meta: { module: 'call-center', menu: 'billing' } },
   { path: '/call-center/token-usage', component: TokenUsage, meta: { module: 'call-center', menu: 'token-usage' } },
   { path: '/call-center/settings', component: Settings, meta: { module: 'call-center', menu: 'settings' } },

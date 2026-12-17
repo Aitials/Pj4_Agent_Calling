@@ -26,6 +26,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from app.api.request_context import new_request_id, set_request_id
 from app.api.routers import (
     billing,
+    business_analysis,
     call_history,
     call_stats,
     call_task_imports,
@@ -144,6 +145,7 @@ app.include_router(model_config.router)
 app.include_router(call_tasks.router)
 app.include_router(call_task_imports.router)
 app.include_router(call_stats.router)
+app.include_router(business_analysis.router)
 app.include_router(subjects.router)
 app.include_router(profile_field.router)
 app.include_router(imports.router)
