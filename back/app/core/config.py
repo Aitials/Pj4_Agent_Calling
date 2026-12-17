@@ -10,7 +10,16 @@ from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]  # back/：代码与 state 根
 REPO_ROOT = Path(__file__).resolve().parents[3]     # 项目根：.env / .venv / front 所在
-load_dotenv(REPO_ROOT / ".env")
+# 容器部署时通过 ENV_FILE_PATH 指向挂载目录内的 .env（如 /app/env/.env），
+# 以便 .env 所在目录整体可写、支持原子替换与跨容器文件锁；本地默认项目根 .env。
+_ENV_FILE_VALUE = os.getenv("ENV_FILE_PATH", "").strip()
+if _ENV_FILE_VALUE:
+    ENV_FILE_PATH = Path(_ENV_FILE_VALUE).expanduser()
+    if not ENV_FILE_PATH.is_absolute():
+        ENV_FILE_PATH = (REPO_ROOT / ENV_FILE_PATH).resolve()
+else:
+    ENV_FILE_PATH = REPO_ROOT / ".env"
+load_dotenv(ENV_FILE_PATH)
 
 DEFAULT_BASE_URL = "https://open.bigmodel.cn/api/paas/v4"
 DEFAULT_MODEL = "glm-4.5-air"

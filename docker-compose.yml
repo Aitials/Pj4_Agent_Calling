@@ -1,16 +1,18 @@
-# 一次部署包含：MySQL 业务库 + PostgreSQL 记忆库 + Redis 缓存 + 管理后台 API + 4 个业务进程
-# 常用命令：
-#   docker compose build
-#   docker compose up -d mysql postgres redis
-#   docker compose run --rm init-db          # 首次建表 + 校验（不插测试数据）
-#   docker compose up -d api feishu sync analyzer notifier
-
+# 一次部署包含：MySQL 业务库 + PostgreSQL 记忆库 + Redis 缓存 + 管理后台 API
+# + 飞书/钉钉/企微三个渠道进程 + 同步/分析/通知三个 worker
+# 常用命令（本 compose 的运行配置从 ./env/.env 读取，需显式带 --env-file）：
+#   docker compose --env-file env/.env build
+#   docker compose --env-file env/.env up -d mysql postgres redis
+#   docker compose --env-file env/.env run --rm init-db   # 首次建表 + 校验（不插测试数据）
+#   docker compose --env-file env/.env up -d
 #
 # 说明：
-# - 宿主 .env 通过 env_file 注入，同时被挂载进容器，供一知 Cookie 自动回写
+# - 宿主 ./env/.env 既通过 env_file 注入，又以**目录挂载**方式挂进容器 /app/env，
+#   由 ENV_FILE_PATH=/app/env/.env 指向实际文件；目录挂载保证容器内「临时文件 + rename」
+#   原子写回 Cookie 时不会因单文件挂载点触发 EBUSY，且 .env.lock 可跨容器共享
 # - compose 的 environment 优先级高于 env_file；而 python-dotenv 默认不覆盖已有环境变量，
 #   所以宿主的 .env 可以继续保留 127.0.0.1，本地开发不受影响
-# - 业务容器不映射端口；飞书是出站长连接，一知回调本次不部署
+# - 业务容器不映射端口；飞书/钉钉/企微均为出站长连接，一知回调本次不部署
 
 name: agent-calling
 
@@ -20,12 +22,13 @@ x-app-base: &app-base
     args:
       PYTHON_VERSION: ${PYTHON_VERSION:-3.14}
       PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}
-  image: agent-calling:${APP_TAG:-latest}
+  image: aicc-app:${APP_TAG:-v1.0.0}
   env_file:
-    - .env
+    - ./env/.env
   environment:
     TZ: Asia/Shanghai
     STATE_DIR: /app/state
+    ENV_FILE_PATH: /app/env/.env
     MYSQL_HOST: mysql
     MYSQL_PORT: "3306"
     PG_HOST: postgres
@@ -33,7 +36,7 @@ x-app-base: &app-base
     REDIS_HOST: redis
     REDIS_PORT: "6379"
   volumes:
-    - ./.env:/app/.env
+    - ./env:/app/env
     - app_state:/app/state
   restart: unless-stopped
   logging:
@@ -145,6 +148,32 @@ services:
       redis:
         condition: service_started
 
+  dingtalk:
+    <<: *app-base
+    command: ["python", "run_dingtalk.py"]
+    depends_on:
+      init-db:
+        condition: service_completed_successfully
+      mysql:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  wecom:
+    <<: *app-base
+    command: ["python", "run_wecom.py"]
+    depends_on:
+      init-db:
+        condition: service_completed_successfully
+      mysql:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
   sync:
     <<: *app-base
     command: ["python", "back/scripts/run_sync.py", "--interval", "60"]
@@ -188,10 +217,11 @@ services:
   api:
     <<: *app-base
     command: ["python", "back/scripts/run_api.py"]
-    # 容器内必须监听 0.0.0.0，否则宿主机端口映射访问不到
+    # 容器内监听 0.0.0.0，仅供内网 nginx 反代，不映射宿主机端口
     environment:
       TZ: Asia/Shanghai
       STATE_DIR: /app/state
+      ENV_FILE_PATH: /app/env/.env
       MYSQL_HOST: mysql
       MYSQL_PORT: "3306"
       PG_HOST: postgres
@@ -200,8 +230,12 @@ services:
       REDIS_PORT: "6379"
       API_HOST: 0.0.0.0
       API_PORT: "8000"
-    ports:
-      - "127.0.0.1:${API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).status == 200 else 1)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
     depends_on:
       init-db:
         condition: service_completed_successfully
@@ -211,6 +245,25 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
+
+  # ---------------------------------------------------------------- 生产 Web 入口（Nginx）
+  # 唯一映射宿主机端口的服务：静态前端 dist + /api 反代到 api:8000
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "${PUBLIC_PORT:-80}:80"
+    volumes:
+      - ./web/dist:/usr/share/nginx/html:ro
+      - ./web/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
 
 volumes:
   mysql_data:

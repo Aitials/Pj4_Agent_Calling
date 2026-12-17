@@ -4,6 +4,9 @@
   不依赖进程启动时 `os.environ` 的快照，手动修改文件后可被读取到；
 - `update_env_values`：进程内线程锁 + 跨进程文件锁，保留原有注释、顺序与换行符，
   写临时文件后原子替换，避免 Cookie 回写与模型配置/企业凭证并发覆盖。
+
+`.env` 路径由 `config.ENV_FILE_PATH` 统一决定（可用环境变量 ENV_FILE_PATH 覆盖）；
+容器部署时挂载整个目录（如 /app/env），保证临时文件 rename 与 .env.lock 跨容器共享。
 """
 
 from __future__ import annotations
@@ -19,10 +22,10 @@ from typing import Iterator
 
 from dotenv import dotenv_values
 
-from app.core.config import REPO_ROOT, STATE_DIR
+from app.core.config import ENV_FILE_PATH, STATE_DIR
 
-ENV_PATH = REPO_ROOT / ".env"
-LOCK_PATH = REPO_ROOT / ".env.lock"
+ENV_PATH = ENV_FILE_PATH
+LOCK_PATH = ENV_PATH.parent / ".env.lock"
 DEFAULT_BACKUP_DIR = STATE_DIR / "env_backups"
 
 _cache_lock = threading.RLock()

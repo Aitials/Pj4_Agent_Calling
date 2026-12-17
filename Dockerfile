@@ -1,6 +1,7 @@
-# 单镜像跑 4 个常驻进程（飞书通道 / 同步 / 分析 / 通知），命令由 compose 指定
+# 单业务镜像：API / 飞书·钉钉·企微渠道 / 同步·分析·通知 worker / init-db
+# 共用该镜像，具体启动命令由 docker-compose.yml 各服务的 command 指定
 # Python 版本与开发环境一致；若某个依赖在 3.14 下没有 linux wheel，
-# 可用 `docker compose build --build-arg PYTHON_VERSION=3.13` 回退
+# 可用 `docker build --build-arg PYTHON_VERSION=3.13 ...` 回退
 ARG PYTHON_VERSION=3.14
 FROM python:${PYTHON_VERSION}-slim
 

@@ -1,21 +1,46 @@
+# 版本控制与容器配置
 .git
 .gitignore
 .dockerignore
 Dockerfile
 docker-compose.yml
 
+# 本地环境 / 虚拟环境 / 前端依赖与构建产物
 .venv
 venv
-__pycache__
-*.py[cod]
-*.log
+**/node_modules
+node_modules
+front/dist
 
+# Python 缓存与日志（** 才会匹配任意层级子目录）
+**/__pycache__
+**/*.py[cod]
+**/*.log
+**/.pytest_cache
+
+# IDE / 本地临时文件
 .idea
-state
+**/.idea
 .screenshots
+**/.screenshots
 .workbuddy
+.trae
+*.bak
+**/*.bak
 
-# 内部资料与本机密钥不进镜像，.env 由 compose 运行时挂载
+# 运行态数据：包含历史密钥备份、数据库导出、客户简报、抓包与日志，禁止进镜像
+state
+**/state
+back/state
+
+# 运行时配置目录（由 compose 挂载，不进镜像）
+env
+**/env
+
+# 本地密钥与内部资料不进镜像，.env 由 compose 运行时挂载
+.env*
 AI messages
 初步验收报告.md
-.env
+
+# 测试用例不随镜像分发
+back/test
