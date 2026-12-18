@@ -18,7 +18,7 @@ from app.repositories import (
     dispatch_repo,
     lead_brief_repo,
 )
-from app.services import intent, judge, profile_service, subject_link
+from app.services import bot_analysis_service, intent, judge, profile_service, subject_link
 
 log = logging.getLogger("ingest")
 
@@ -56,8 +56,42 @@ def persist_record(
     if link_status != subject_link.LINKED:
         log.info("通话 %s 主体状态 %s（%s），跳过派单与分析", record_id, link_status, link_note)
 
+    bot_id = record.get("bot_id")
+    bot_name = str(record.get("bot_name") or "")
+    if not bot_id and record.get("provider_job_id"):
+        resolved_id, resolved_name = bot_analysis_service.resolve_bot(
+            record.get("provider_job_id")
+        )
+        bot_id = resolved_id
+        if not bot_name:
+            bot_name = resolved_name
+    try:
+        bot_id_num = int(bot_id) if bot_id not in (None, "") else None
+    except (TypeError, ValueError):
+        bot_id_num = None
+
+    base_eligible = bool(
+        record.get("asr_transcript")
+        and not block_reason
+        and link_status == subject_link.LINKED
+        and subject_key
+        and int(record.get("chat_round") or 0) > 0
+    )
+    enter_analysis = False
+    analysis_reason = ""
+    if base_eligible:
+        enter_analysis, analysis_reason = bot_analysis_service.should_enter_analysis(
+            record, bot_id=bot_id_num
+        )
+        if not enter_analysis:
+            log.info(
+                "通话 %s 未通过 AI 分析准入(%s)，跳过分析与派单",
+                record_id,
+                analysis_reason,
+            )
+
     should_notify = False
-    if notify and not block_reason and link_status == subject_link.LINKED:
+    if notify and enter_analysis:
         should_notify, _rule = intent.evaluate(record)
         should_notify = bool(should_notify and subject_key)
 
@@ -66,6 +100,8 @@ def persist_record(
 
     conn = connect()
     payload = dict(record)
+    payload["bot_id"] = bot_id_num
+    payload["bot_name"] = bot_name or None
     payload["subject_link_status"] = link_status
     payload["subject_link_note"] = link_note
     payload["subject_link_source"] = "SYSTEM"
@@ -111,13 +147,8 @@ def persist_record(
             }
             notice_id = dispatch_repo.enqueue_notice(notice, conn=conn)
 
-        # 只有已关联主体的通话才进分析队列：待关联/未关联先留档，避免错分析
-        if (
-            record.get("asr_transcript")
-            and not block_reason
-            and link_status == subject_link.LINKED
-            and subject_key
-        ):
+        # 只有满足硬门槛且通过 BOT 准入规则的通话才进分析队列
+        if enter_analysis:
             lead_brief_repo.enqueue(
                 record_id,
                 subject_key,

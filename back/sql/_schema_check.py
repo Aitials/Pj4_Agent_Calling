@@ -17,6 +17,7 @@ REQUIRED_TABLES = (
     "dispatch_notice",
     "sync_log",
     "intent_level_rule",
+    "bot_analysis_rule",
     "person",
     "dispatch_assignee_cursor",
     "lead_brief",
@@ -48,6 +49,7 @@ REQUIRED_COLUMNS = {
     ),
     "call_record": (
         "record_id", "subject_key", "subject_link_status", "chat_round", "asr_transcript",
+        "bot_id", "bot_name",
     ),
     "agent_analysis": ("record_id", "version", "intent_level"),
     "subject": (

@@ -139,6 +139,8 @@ CREATE TABLE IF NOT EXISTS `call_record` (
   `customer_phone` varchar(32) NOT NULL COMMENT '被叫客户号码',
   `local_job_no` varchar(32) DEFAULT NULL COMMENT '关联我方任务编号',
   `provider_job_id` varchar(64) DEFAULT NULL COMMENT '一知任务 ID（robotCallJobId）',
+  `bot_id` bigint unsigned DEFAULT NULL COMMENT '一知话术 BOT ID（dialogFlowId）',
+  `bot_name` varchar(128) DEFAULT NULL COMMENT '一知话术 BOT 名称快照',
   `call_time` datetime NOT NULL COMMENT '通话开始时间',
   `duration` int unsigned NOT NULL DEFAULT '0' COMMENT '通话时长，单位秒',
   `call_status` varchar(24) NOT NULL COMMENT '归一状态：ANSWERED/NO_ANSWER/INVALID/REJECTED/FAILED/UNKNOWN',
@@ -286,6 +288,20 @@ CREATE TABLE IF NOT EXISTS `intent_level_rule` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_tag_code` (`intent_level_tag_id`,`intent_level_code`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='意向等级本地分级映射';
+
+-- ---------- bot_analysis_rule ----------
+CREATE TABLE IF NOT EXISTS `bot_analysis_rule` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT COMMENT '本地自增主键',
+  `bot_id` bigint NOT NULL COMMENT '一知话术 BOT ID（dialogFlowId）',
+  `bot_name` varchar(128) NOT NULL DEFAULT '' COMMENT '一知话术 BOT 名称快照',
+  `intent_level_tag_id` bigint DEFAULT NULL COMMENT '该 BOT 对应的一知意向标签组 ID',
+  `allowed_intent_codes` json NOT NULL COMMENT '允许进入 AI 分析的意向 code 数组，空数组表示不限等级',
+  `min_duration_seconds` int unsigned NOT NULL DEFAULT '0' COMMENT '进入 AI 分析的最小时长（秒），0 表示不限',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_bot_id` (`bot_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='BOT 维度 AI 分析准入配置';
 
 -- ---------- person ----------
 CREATE TABLE IF NOT EXISTS `person` (

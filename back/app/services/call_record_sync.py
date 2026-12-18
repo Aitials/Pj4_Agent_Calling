@@ -14,7 +14,7 @@ from app.callback.parsers import _build_transcript
 from app.clients import aicc_call_record, tanyibot
 from app.core.aicc_enums import ENDED_TASK_STATUSES, normalize_call_status
 from app.repositories import call_record_repo, sync_log_repo
-from app.services import ingest, subject_link
+from app.services import bot_analysis_service, ingest, subject_link
 from app.tools import aicc_task_status
 
 log = logging.getLogger("call_record_sync")
@@ -129,6 +129,7 @@ def sync_job(
 ) -> dict:
     """同步单个任务，返回统计与归一化后的记录列表。"""
     rows = aicc_call_record.list_records(int(job_id), start, end)
+    bot_id, bot_name = bot_analysis_service.resolve_bot(int(job_id))
     records: list[dict] = []
     saved = 0
     notified = 0
@@ -168,6 +169,9 @@ def sync_job(
         if not record.get("record_id") or not record.get("customer_phone"):
             log.warning("跳过缺少 record_id / 号码的记录：%s", row.get("callRecordId"))
             continue
+        if bot_id and not record.get("bot_id"):
+            record["bot_id"] = bot_id
+            record["bot_name"] = bot_name
         records.append(record)
         if dry_run:
             continue

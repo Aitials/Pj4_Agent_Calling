@@ -29,6 +29,7 @@ SELFTESTS = (
 
 REQUIRED_TABLES = (
     "agent_analysis",
+    "bot_analysis_rule",
     "call_record",
     "customer_contact",
     "dingtalk_user",

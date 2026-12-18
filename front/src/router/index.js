@@ -2,6 +2,7 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 import DashboardHome from '../views/DashboardHome.vue'
 import BillingHome from '../views/BillingHome.vue'
 import TokenUsage from '../views/TokenUsage.vue'
+import BotAnalysisSettings from '../views/BotAnalysisSettings.vue'
 import CallTasks from '../views/CallTasks.vue'
 import CallStats from '../views/CallStats.vue'
 import OpportunityAnalysis from '../views/OpportunityAnalysis.vue'
@@ -35,6 +36,7 @@ export const routes = [
   { path: '/call-center/call-stats', component: CallStats, meta: { module: 'call-center', menu: 'call-stats' } },
   { path: '/call-center/opportunity', component: OpportunityAnalysis, meta: { module: 'call-center', menu: 'opportunity' } },
   { path: '/call-center/billing', component: BillingHome, meta: { module: 'call-center', menu: 'billing' } },
+  { path: '/call-center/ai-analysis', component: BotAnalysisSettings, meta: { module: 'call-center', menu: 'ai-analysis' } },
   { path: '/call-center/token-usage', component: TokenUsage, meta: { module: 'call-center', menu: 'token-usage' } },
   { path: '/call-center/settings', component: Settings, meta: { module: 'call-center', menu: 'settings' } },
 

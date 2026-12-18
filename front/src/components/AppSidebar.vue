@@ -30,7 +30,7 @@ const callCenterItems = [
   { key: 'call-stats', label: '通话统计', icon: IconBarChart },
   { key: 'opportunity', label: '商机分析', icon: IconBulb },
   { key: 'billing', label: '计费汇总', icon: IconFile },
-  { key: 'robot', label: '建设中~', icon: IconRobot },
+  { key: 'ai-analysis', label: 'AI分析设置', icon: IconRobot },
   { key: 'token-usage', label: 'Token用量', icon: IconSafe },
   { key: 'settings', label: '设置', icon: IconSettings }
 ]
