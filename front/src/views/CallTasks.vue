@@ -10,6 +10,7 @@ import {
   confirmCallTaskImport,
   fetchCallTask,
   fetchCallTaskCalled,
+  fetchCallTaskFilterOptions,
   fetchCallTaskFiltered,
   fetchCallTaskImport,
   fetchCallTaskLogs,
@@ -146,14 +147,195 @@ const UNCALLED_STATUS_LABELS = {
 }
 
 const LOG_TYPE_LABELS = {
-  ROBOTCALLJOB_CREATE: '新建任务',
-  ROBOTCALLJOB_MODIFY: '编辑任务',
+  ROBOTCALLJOB_CREATE: '创建任务',
+  ROBOTCALLJOB_UPDATE: '编辑任务',
   ROBOTCALLJOB_START: '开始任务',
   ROBOTCALLJOB_PAUSE: '暂停任务',
-  ROBOTCALLJOB_ADD_ONE: '导入客户',
-  ROBOTCALLJOB_RESUME: '恢复任务',
-  ROBOTCALLJOB_DELETE: '删除任务'
+  ROBOTCALLJOB_TERMINATE: '终止任务',
+  ROBOTCALLJOB_DEl_TASK: '删除未呼客户',
+  ROBOTCALLJOB_IMPORT: '批量导入客户',
+  ROBOTCALLJOB_ADD_ONE: '单个导入客户',
+  WECHAT_VARIABLE_VALUE_REPLACE: '批量替换微信变量',
+  ROBOTCALLJOB_DYNAMIC_ROBOT: '动态调整任务坐席数',
+  CALLOUTJOB_RESEND_SMS: '补发短信'
 }
+
+const CALLED_SEARCH_TYPES = [
+  { value: 'phone', label: '电话号码' },
+  { value: 'record_id', label: '通话记录ID' },
+  { value: 'customer_name', label: '客户名' }
+]
+
+const CALLED_STATUS_OPTIONS = [
+  { value: 'ANSWERED', label: '已接听' },
+  { value: 'CALL_LOSS', label: '多并发呼损' },
+  { value: 'TRANSFER_ARTIFICIAL', label: '转人工呼损' },
+  { value: 'NO_ANSWER', label: '无应答' },
+  { value: 'BUSY', label: '忙线中' },
+  { value: 'REFUSED', label: '拒接' },
+  { value: 'POWER_OFF', label: '关机' },
+  { value: 'OUT_OF_SERVICE', label: '停机' },
+  { value: 'VACANT_NUMBER', label: '空号' },
+  { value: 'CAN_NOT_CONNECT', label: '无法接通' },
+  { value: 'EXTENSION_NUMBER', label: '分机号错误' },
+  { value: 'FROM_PHONE_ERROR', label: '主叫欠费' },
+  { value: 'SYSTEM_ERROR', label: '外呼失败' },
+  { value: 'CALL_LIMIT', label: '呼叫受限' },
+  { value: 'LINE_INTERCEPT', label: '线路拦截' }
+]
+
+const PHONE_NAME_SEARCH_TYPES = [
+  { value: 'phone', label: '电话号码' },
+  { value: 'customer_name', label: '客户名' }
+]
+
+const SMS_SEARCH_TYPES = [
+  { value: 'phone', label: '联系电话' },
+  { value: 'record_id', label: '通话记录ID' }
+]
+
+const CALLED_KEYWORD_PLACEHOLDERS = {
+  phone: '请输入电话号码',
+  record_id: '请输入通话记录ID',
+  customer_name: '请输入客户名'
+}
+
+const UNCALLED_KEYWORD_PLACEHOLDERS = {
+  phone: '请输入电话号码',
+  customer_name: '请输入客户名'
+}
+
+const SMS_KEYWORD_PLACEHOLDERS = {
+  phone: '请输入联系电话',
+  record_id: '请输入通话记录ID'
+}
+
+function newCalledFilters() {
+  return {
+    searchType: 'phone',
+    keyword: '',
+    resultStatuses: [],
+    intentLevelCodes: [],
+    customerConcern: [],
+    redialTimes: null,
+    importRange: [],
+    callTimeRange: [],
+    chatDurationMin: null,
+    chatDurationMax: null,
+    chatRoundMin: null,
+    chatRoundMax: null,
+    callCountMin: null,
+    callCountMax: null,
+    lastCallRecord: true,
+    realIntent: false
+  }
+}
+
+function newUncalledFilters() {
+  return {
+    searchType: 'phone',
+    keyword: '',
+    taskStatus: '',
+    importRange: [],
+    lastImportRange: [],
+    addWechatAccountIds: []
+  }
+}
+
+function newFilteredFilters() {
+  return {
+    searchType: 'phone',
+    keyword: '',
+    filterTypeList: [],
+    creationRange: [],
+    excludeCalled: true,
+    lastFilter: true,
+    calledMin: null,
+    calledMax: null
+  }
+}
+
+function newSmsFilters() {
+  return {
+    searchType: 'phone',
+    keyword: '',
+    smsTemplateId: null,
+    sendStatus: '',
+    reportStatus: '',
+    sendRange: []
+  }
+}
+
+function newLogsFilters() {
+  return {
+    operationType: '',
+    createUserId: null,
+    dateRange: []
+  }
+}
+
+function newFilterOptions() {
+  return {
+    uncalled_statuses: [],
+    filter_reasons: [],
+    sms_send_statuses: [],
+    sms_report_statuses: [],
+    operation_types: [],
+    log_users: [],
+    sms_templates: [],
+    add_wechat_accounts: [],
+    redial_limit: 0,
+    customer_concerns: []
+  }
+}
+
+const calledFilters = reactive(newCalledFilters())
+const uncalledFilters = reactive(newUncalledFilters())
+const filteredFilters = reactive(newFilteredFilters())
+const smsFilters = reactive(newSmsFilters())
+const logsFilters = reactive(newLogsFilters())
+const filterOptions = ref(newFilterOptions())
+const calledAdvancedOpen = ref(false)
+let calledFilterTimer = null
+let tableFilterTimer = null
+
+const calledKeywordPlaceholder = computed(
+  () => CALLED_KEYWORD_PLACEHOLDERS[calledFilters.searchType] || '请输入关键词'
+)
+const uncalledKeywordPlaceholder = computed(
+  () => UNCALLED_KEYWORD_PLACEHOLDERS[uncalledFilters.searchType] || '请输入关键词'
+)
+const filteredKeywordPlaceholder = computed(
+  () => UNCALLED_KEYWORD_PLACEHOLDERS[filteredFilters.searchType] || '请输入关键词'
+)
+const smsKeywordPlaceholder = computed(
+  () => SMS_KEYWORD_PLACEHOLDERS[smsFilters.searchType] || '请输入关键词'
+)
+
+const intentLevelOptions = computed(() =>
+  (detail.value?.intent_options || []).map((item) => ({
+    value: item.code,
+    label: item.name
+  }))
+)
+
+const customerConcernOptions = computed(() => filterOptions.value.customer_concerns || [])
+const uncalledStatusOptions = computed(() => filterOptions.value.uncalled_statuses || [])
+const filterReasonOptions = computed(() => filterOptions.value.filter_reasons || [])
+const smsSendStatusOptions = computed(() => filterOptions.value.sms_send_statuses || [])
+const smsReportStatusOptions = computed(() => filterOptions.value.sms_report_statuses || [])
+const smsTemplateOptions = computed(() => filterOptions.value.sms_templates || [])
+const operationTypeOptions = computed(() => filterOptions.value.operation_types || [])
+const logUserOptions = computed(() => filterOptions.value.log_users || [])
+const addWechatAccountOptions = computed(() => filterOptions.value.add_wechat_accounts || [])
+const redialTimesOptions = computed(() => {
+  const limit = Number(filterOptions.value.redial_limit || 0)
+  const list = []
+  for (let i = 0; i <= limit; i += 1) {
+    list.push({ value: i, label: `${i}次` })
+  }
+  return list
+})
 
 function newTableState() {
   return { items: [], total: 0, page: 1, pageSize: 20, loading: false, error: '' }
@@ -361,6 +543,222 @@ function resetTables() {
   })
 }
 
+function buildCalledParams() {
+  const params = {
+    result_statuses: calledFilters.resultStatuses,
+    intent_level_codes: calledFilters.intentLevelCodes,
+    customer_concern: calledFilters.customerConcern,
+    redial_times: calledFilters.redialTimes ?? '',
+    import_time_start: calledFilters.importRange?.[0] || '',
+    import_time_end: calledFilters.importRange?.[1] || '',
+    earliest_creation_time: calledFilters.callTimeRange?.[0] || '',
+    latest_creation_time: calledFilters.callTimeRange?.[1] || '',
+    chat_duration_min: calledFilters.chatDurationMin ?? '',
+    chat_duration_max: calledFilters.chatDurationMax ?? '',
+    chat_round_min: calledFilters.chatRoundMin ?? '',
+    chat_round_max: calledFilters.chatRoundMax ?? '',
+    call_count_min: calledFilters.callCountMin ?? '',
+    call_count_max: calledFilters.callCountMax ?? '',
+    last_call_record: calledFilters.lastCallRecord,
+    real_intent: calledFilters.realIntent
+  }
+  const keyword = (calledFilters.keyword || '').trim()
+  if (keyword) {
+    if (calledFilters.searchType === 'record_id') params.call_record_id = keyword
+    else if (calledFilters.searchType === 'customer_name') params.customer_person_name = keyword
+    else params.called_phone_number = keyword
+  }
+  return params
+}
+
+function buildUncalledParams() {
+  const params = {
+    task_status: uncalledFilters.taskStatus || '',
+    import_time_start: uncalledFilters.importRange?.[0] || '',
+    import_time_end: uncalledFilters.importRange?.[1] || '',
+    last_import_time_start: uncalledFilters.lastImportRange?.[0] || '',
+    last_import_time_end: uncalledFilters.lastImportRange?.[1] || '',
+    add_wechat_account_ids: uncalledFilters.addWechatAccountIds
+  }
+  const keyword = (uncalledFilters.keyword || '').trim()
+  if (keyword) {
+    if (uncalledFilters.searchType === 'customer_name') params.customer_person_name = keyword
+    else params.called_phone_number = keyword
+  }
+  return params
+}
+
+function buildFilteredParams() {
+  const params = {
+    filter_type_list: filteredFilters.filterTypeList,
+    earliest_creation_time: filteredFilters.creationRange?.[0] || '',
+    latest_creation_time: filteredFilters.creationRange?.[1] || '',
+    exclude_called: filteredFilters.excludeCalled,
+    last_filter: filteredFilters.lastFilter,
+    called_min: filteredFilters.calledMin ?? '',
+    called_max: filteredFilters.calledMax ?? ''
+  }
+  const keyword = (filteredFilters.keyword || '').trim()
+  if (keyword) {
+    if (filteredFilters.searchType === 'customer_name') params.customer_person_name = keyword
+    else params.called_phone_number = keyword
+  }
+  return params
+}
+
+function buildSmsParams() {
+  const params = {
+    sms_template_id: smsFilters.smsTemplateId ?? '',
+    send_status: smsFilters.sendStatus || '',
+    report_status: smsFilters.reportStatus || '',
+    send_start_time: smsFilters.sendRange?.[0] || '',
+    send_end_time: smsFilters.sendRange?.[1] || ''
+  }
+  const keyword = (smsFilters.keyword || '').trim()
+  if (keyword) {
+    if (smsFilters.searchType === 'record_id') params.record_id = keyword
+    else params.phone_number = keyword
+  }
+  return params
+}
+
+function buildLogsParams() {
+  return {
+    operation_type: logsFilters.operationType || '',
+    create_user_id: logsFilters.createUserId ?? '',
+    start_date: logsFilters.dateRange?.[0] || '',
+    end_date: logsFilters.dateRange?.[1] || ''
+  }
+}
+
+function buildTabParams(key) {
+  if (key === 'called') return buildCalledParams()
+  if (key === 'uncalled') return buildUncalledParams()
+  if (key === 'filtered') return buildFilteredParams()
+  if (key === 'sms') return buildSmsParams()
+  if (key === 'logs') return buildLogsParams()
+  return {}
+}
+
+function resetCalledFilters(reload = true) {
+  clearTimeout(calledFilterTimer)
+  Object.assign(calledFilters, newCalledFilters())
+  tableState.called.page = 1
+  if (reload && selectedId.value) loadTable('called')
+}
+
+function resetUncalledFilters(reload = true) {
+  clearTimeout(tableFilterTimer)
+  Object.assign(uncalledFilters, newUncalledFilters())
+  tableState.uncalled.page = 1
+  if (reload && selectedId.value) loadTable('uncalled')
+}
+
+function resetFilteredFilters(reload = true) {
+  clearTimeout(tableFilterTimer)
+  Object.assign(filteredFilters, newFilteredFilters())
+  tableState.filtered.page = 1
+  if (reload && selectedId.value) loadTable('filtered')
+}
+
+function resetSmsFilters(reload = true) {
+  clearTimeout(tableFilterTimer)
+  Object.assign(smsFilters, newSmsFilters())
+  tableState.sms.page = 1
+  if (reload && selectedId.value) loadTable('sms')
+}
+
+function resetLogsFilters(reload = true) {
+  clearTimeout(tableFilterTimer)
+  Object.assign(logsFilters, newLogsFilters())
+  tableState.logs.page = 1
+  if (reload && selectedId.value) loadTable('logs')
+}
+
+function resetAllTabFilters() {
+  clearTimeout(calledFilterTimer)
+  clearTimeout(tableFilterTimer)
+  Object.assign(calledFilters, newCalledFilters())
+  Object.assign(uncalledFilters, newUncalledFilters())
+  Object.assign(filteredFilters, newFilteredFilters())
+  Object.assign(smsFilters, newSmsFilters())
+  Object.assign(logsFilters, newLogsFilters())
+}
+
+function onCalledFilterChange() {
+  if (!selectedId.value) return
+  tableState.called.page = 1
+  clearTimeout(calledFilterTimer)
+  calledFilterTimer = setTimeout(() => loadTable('called'), 200)
+}
+
+function onCalledSearch() {
+  if (!selectedId.value) return
+  tableState.called.page = 1
+  clearTimeout(calledFilterTimer)
+  loadTable('called')
+}
+
+function onCalledSearchTypeChange() {
+  calledFilters.keyword = ''
+  onCalledSearch()
+}
+
+function onCalledLastCallRecordChange() {
+  if (calledFilters.lastCallRecord) {
+    calledFilters.customerConcern = []
+    calledFilters.realIntent = false
+    calledFilters.keyword = ''
+  } else {
+    calledFilters.redialTimes = null
+  }
+  onCalledFilterChange()
+}
+
+function scheduleTabReload(key) {
+  if (!selectedId.value || !tableState[key]) return
+  tableState[key].page = 1
+  clearTimeout(tableFilterTimer)
+  tableFilterTimer = setTimeout(() => loadTable(key), 200)
+}
+
+function searchTab(key) {
+  if (!selectedId.value || !tableState[key]) return
+  tableState[key].page = 1
+  clearTimeout(tableFilterTimer)
+  loadTable(key)
+}
+
+function onTabSearchTypeChange(key) {
+  if (key === 'uncalled') {
+    uncalledFilters.keyword = ''
+  } else if (key === 'filtered') {
+    filteredFilters.keyword = ''
+  } else if (key === 'sms') {
+    smsFilters.keyword = ''
+  }
+  searchTab(key)
+}
+
+function onFilteredExcludeCalledChange() {
+  if (filteredFilters.excludeCalled) {
+    filteredFilters.calledMin = null
+    filteredFilters.calledMax = null
+  }
+  scheduleTabReload('filtered')
+}
+
+async function loadFilterOptions(taskId) {
+  filterOptions.value = newFilterOptions()
+  try {
+    const data = await fetchCallTaskFilterOptions(taskId)
+    if (selectedId.value !== taskId) return
+    filterOptions.value = { ...newFilterOptions(), ...(data || {}) }
+  } catch {
+    // 下拉选项失败不阻断列表与筛选参数透传
+  }
+}
+
 async function loadTable(key, { refresh = false } = {}) {
   const state = tableState[key]
   const loader = tableLoaders[key]
@@ -371,7 +769,8 @@ async function loadTable(key, { refresh = false } = {}) {
     const data = await loader(selectedId.value, {
       page: state.page,
       page_size: state.pageSize,
-      refresh
+      refresh,
+      ...buildTabParams(key)
     })
     let items = data.items || []
     if (key === 'uncalled') {
@@ -414,6 +813,9 @@ async function selectTask(taskId) {
   detailError.value = ''
   activeTab.value = 'overview'
   resetTables()
+  resetAllTabFilters()
+  calledAdvancedOpen.value = false
+  loadFilterOptions(taskId)
   try {
     const data = await fetchCallTask(taskId)
     detail.value = data.task
@@ -670,7 +1072,11 @@ async function closeImport() {
   importVisible.value = false
 }
 
-onBeforeUnmount(stopImportPolling)
+onBeforeUnmount(() => {
+  stopImportPolling()
+  clearTimeout(calledFilterTimer)
+  clearTimeout(tableFilterTimer)
+})
 
 onMounted(() => {
   loadOptions()
@@ -887,6 +1293,513 @@ onMounted(() => {
 
               <template v-else>
                 <div class="table-panel">
+                  <div v-if="tab.key === 'called'" class="called-filters">
+                    <div class="cf-row">
+                      <div class="cf-search-group">
+                        <a-select
+                          v-model="calledFilters.searchType"
+                          :options="CALLED_SEARCH_TYPES"
+                          size="small"
+                          class="cf-search-type"
+                          @change="onCalledSearchTypeChange"
+                        />
+                        <a-input
+                          v-model="calledFilters.keyword"
+                          size="small"
+                          allow-clear
+                          :disabled="calledFilters.lastCallRecord"
+                          :placeholder="calledKeywordPlaceholder"
+                          class="cf-search-input"
+                          @press-enter="onCalledSearch"
+                          @clear="onCalledSearch"
+                        />
+                        <a-button type="primary" size="small" @click="onCalledSearch">
+                          查询
+                        </a-button>
+                      </div>
+                      <div class="cf-item">
+                        <span class="cf-label">通话状态</span>
+                        <a-select
+                          v-model="calledFilters.resultStatuses"
+                          :options="CALLED_STATUS_OPTIONS"
+                          multiple
+                          allow-clear
+                          size="small"
+                          placeholder="通话状态"
+                          :max-tag-count="1"
+                          class="cf-select"
+                          @change="onCalledFilterChange"
+                        />
+                      </div>
+                      <div class="cf-item">
+                        <span class="cf-label">客户意向</span>
+                        <a-select
+                          v-model="calledFilters.intentLevelCodes"
+                          :options="intentLevelOptions"
+                          multiple
+                          allow-clear
+                          size="small"
+                          placeholder="最近意向等级"
+                          :max-tag-count="1"
+                          class="cf-select cf-select-wide"
+                          @change="onCalledFilterChange"
+                        />
+                      </div>
+                      <div class="cf-item">
+                        <span class="cf-label">客户关注点</span>
+                        <a-select
+                          v-model="calledFilters.customerConcern"
+                          :options="customerConcernOptions"
+                          :disabled="calledFilters.lastCallRecord"
+                          multiple
+                          allow-clear
+                          size="small"
+                          placeholder="客户关注点"
+                          :max-tag-count="1"
+                          class="cf-select cf-select-wide"
+                          @change="onCalledFilterChange"
+                        />
+                      </div>
+                    </div>
+
+                    <div class="cf-row">
+                      <div class="cf-item">
+                        <span class="cf-label">首次导入</span>
+                        <a-range-picker
+                          v-model="calledFilters.importRange"
+                          size="small"
+                          show-time
+                          allow-clear
+                          format="YYYY-MM-DD HH:mm:ss"
+                          value-format="YYYY-MM-DD HH:mm:ss"
+                          class="cf-range"
+                          @change="onCalledFilterChange"
+                        />
+                      </div>
+                      <div class="cf-item">
+                        <span class="cf-label">呼叫时间</span>
+                        <a-range-picker
+                          v-model="calledFilters.callTimeRange"
+                          size="small"
+                          show-time
+                          allow-clear
+                          format="YYYY-MM-DD HH:mm:ss"
+                          value-format="YYYY-MM-DD HH:mm:ss"
+                          class="cf-range"
+                          @change="onCalledFilterChange"
+                        />
+                      </div>
+                      <div class="cf-item">
+                        <span class="cf-label">通话时长</span>
+                        <div class="cf-range-num">
+                          <a-input-number
+                            v-model="calledFilters.chatDurationMin"
+                            :min="0"
+                            size="small"
+                            placeholder="最小值"
+                            class="cf-num"
+                            @change="onCalledFilterChange"
+                          />
+                          <span class="cf-split">~</span>
+                          <a-input-number
+                            v-model="calledFilters.chatDurationMax"
+                            :min="0"
+                            size="small"
+                            placeholder="最大值"
+                            class="cf-num"
+                            @change="onCalledFilterChange"
+                          />
+                          <span class="cf-unit">秒</span>
+                        </div>
+                      </div>
+                      <div class="cf-item">
+                        <span class="cf-label">自动重拨</span>
+                        <a-select
+                          v-model="calledFilters.redialTimes"
+                          :options="redialTimesOptions"
+                          :disabled="!calledFilters.lastCallRecord"
+                          allow-clear
+                          size="small"
+                          placeholder="重拨次数"
+                          class="cf-select"
+                          @change="onCalledFilterChange"
+                        />
+                      </div>
+                      <div class="cf-actions">
+                        <a-button size="small" @click="resetCalledFilters(true)">重置</a-button>
+                        <a-button size="small" type="text" @click="calledAdvancedOpen = !calledAdvancedOpen">
+                          {{ calledAdvancedOpen ? '收起' : '展开' }}
+                        </a-button>
+                      </div>
+                    </div>
+
+                    <div v-if="calledAdvancedOpen" class="cf-row">
+                      <div class="cf-item">
+                        <span class="cf-label">对话轮次</span>
+                        <div class="cf-range-num">
+                          <a-input-number
+                            v-model="calledFilters.chatRoundMin"
+                            :min="0"
+                            size="small"
+                            placeholder="最小值"
+                            class="cf-num"
+                            @change="onCalledFilterChange"
+                          />
+                          <span class="cf-split">~</span>
+                          <a-input-number
+                            v-model="calledFilters.chatRoundMax"
+                            :min="0"
+                            size="small"
+                            placeholder="最大值"
+                            class="cf-num"
+                            @change="onCalledFilterChange"
+                          />
+                          <span class="cf-unit">次</span>
+                        </div>
+                      </div>
+                      <div class="cf-item">
+                        <span class="cf-label">呼叫次数</span>
+                        <div class="cf-range-num">
+                          <a-input-number
+                            v-model="calledFilters.callCountMin"
+                            :min="0"
+                            size="small"
+                            placeholder="最小值"
+                            class="cf-num"
+                            @change="onCalledFilterChange"
+                          />
+                          <span class="cf-split">~</span>
+                          <a-input-number
+                            v-model="calledFilters.callCountMax"
+                            :min="0"
+                            size="small"
+                            placeholder="最大值"
+                            class="cf-num"
+                            @change="onCalledFilterChange"
+                          />
+                          <span class="cf-unit">次</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="cf-row cf-flags">
+                      <a-checkbox v-model="calledFilters.lastCallRecord" @change="onCalledLastCallRecordChange">
+                        客户信息去重
+                      </a-checkbox>
+                      <a-checkbox v-model="calledFilters.realIntent" @change="onCalledFilterChange">
+                        人工意向分类
+                      </a-checkbox>
+                    </div>
+                  </div>
+
+                  <div v-if="tab.key === 'uncalled'" class="called-filters">
+                    <div class="cf-row">
+                      <div class="cf-search-group">
+                        <a-select
+                          v-model="uncalledFilters.searchType"
+                          :options="PHONE_NAME_SEARCH_TYPES"
+                          size="small"
+                          class="cf-search-type"
+                          @change="onTabSearchTypeChange('uncalled')"
+                        />
+                        <a-input
+                          v-model="uncalledFilters.keyword"
+                          size="small"
+                          allow-clear
+                          :placeholder="uncalledKeywordPlaceholder"
+                          class="cf-search-input"
+                          @press-enter="searchTab('uncalled')"
+                          @clear="searchTab('uncalled')"
+                        />
+                        <a-button type="primary" size="small" @click="searchTab('uncalled')">
+                          查询
+                        </a-button>
+                      </div>
+                      <div class="cf-item">
+                        <span class="cf-label">执行状态</span>
+                        <a-select
+                          v-model="uncalledFilters.taskStatus"
+                          :options="uncalledStatusOptions"
+                          allow-clear
+                          size="small"
+                          placeholder="全部状态"
+                          class="cf-select"
+                          @change="scheduleTabReload('uncalled')"
+                        />
+                      </div>
+                      <div v-if="addWechatAccountOptions.length" class="cf-item">
+                        <span class="cf-label">加微账号</span>
+                        <a-select
+                          v-model="uncalledFilters.addWechatAccountIds"
+                          :options="addWechatAccountOptions"
+                          multiple
+                          allow-clear
+                          size="small"
+                          placeholder="加微账号"
+                          :max-tag-count="1"
+                          class="cf-select cf-select-wide"
+                          @change="scheduleTabReload('uncalled')"
+                        />
+                      </div>
+                    </div>
+                    <div class="cf-row">
+                      <div class="cf-item">
+                        <span class="cf-label">首次导入</span>
+                        <a-range-picker
+                          v-model="uncalledFilters.importRange"
+                          size="small"
+                          show-time
+                          allow-clear
+                          format="YYYY-MM-DD HH:mm:ss"
+                          value-format="YYYY-MM-DD HH:mm:ss"
+                          class="cf-range"
+                          @change="scheduleTabReload('uncalled')"
+                        />
+                      </div>
+                      <div class="cf-item">
+                        <span class="cf-label">最新导入</span>
+                        <a-range-picker
+                          v-model="uncalledFilters.lastImportRange"
+                          size="small"
+                          show-time
+                          allow-clear
+                          format="YYYY-MM-DD HH:mm:ss"
+                          value-format="YYYY-MM-DD HH:mm:ss"
+                          class="cf-range"
+                          @change="scheduleTabReload('uncalled')"
+                        />
+                      </div>
+                      <div class="cf-actions">
+                        <a-button size="small" @click="resetUncalledFilters(true)">重置</a-button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div v-if="tab.key === 'filtered'" class="called-filters">
+                    <div class="cf-row">
+                      <div class="cf-search-group">
+                        <a-select
+                          v-model="filteredFilters.searchType"
+                          :options="PHONE_NAME_SEARCH_TYPES"
+                          size="small"
+                          class="cf-search-type"
+                          @change="onTabSearchTypeChange('filtered')"
+                        />
+                        <a-input
+                          v-model="filteredFilters.keyword"
+                          size="small"
+                          allow-clear
+                          :placeholder="filteredKeywordPlaceholder"
+                          class="cf-search-input"
+                          @press-enter="searchTab('filtered')"
+                          @clear="searchTab('filtered')"
+                        />
+                        <a-button type="primary" size="small" @click="searchTab('filtered')">
+                          查询
+                        </a-button>
+                      </div>
+                      <div class="cf-item">
+                        <span class="cf-label">过滤原因</span>
+                        <a-select
+                          v-model="filteredFilters.filterTypeList"
+                          :options="filterReasonOptions"
+                          multiple
+                          allow-clear
+                          size="small"
+                          placeholder="过滤原因"
+                          :max-tag-count="1"
+                          class="cf-select cf-select-wide"
+                          @change="scheduleTabReload('filtered')"
+                        />
+                      </div>
+                    </div>
+                    <div class="cf-row">
+                      <div class="cf-item">
+                        <span class="cf-label">过滤时间</span>
+                        <a-range-picker
+                          v-model="filteredFilters.creationRange"
+                          size="small"
+                          show-time
+                          allow-clear
+                          format="YYYY-MM-DD HH:mm:ss"
+                          value-format="YYYY-MM-DD HH:mm:ss"
+                          class="cf-range"
+                          @change="scheduleTabReload('filtered')"
+                        />
+                      </div>
+                      <div class="cf-item">
+                        <span class="cf-label">呼叫次数</span>
+                        <div class="cf-range-num">
+                          <a-input-number
+                            v-model="filteredFilters.calledMin"
+                            :min="0"
+                            :disabled="filteredFilters.excludeCalled"
+                            size="small"
+                            placeholder="最小值"
+                            class="cf-num"
+                            @change="scheduleTabReload('filtered')"
+                          />
+                          <span class="cf-split">~</span>
+                          <a-input-number
+                            v-model="filteredFilters.calledMax"
+                            :min="0"
+                            :disabled="filteredFilters.excludeCalled"
+                            size="small"
+                            placeholder="最大值"
+                            class="cf-num"
+                            @change="scheduleTabReload('filtered')"
+                          />
+                          <span class="cf-unit">次</span>
+                        </div>
+                      </div>
+                      <div class="cf-actions">
+                        <a-button size="small" @click="resetFilteredFilters(true)">重置</a-button>
+                      </div>
+                    </div>
+                    <div class="cf-row cf-flags">
+                      <a-checkbox
+                        v-model="filteredFilters.excludeCalled"
+                        @change="onFilteredExcludeCalledChange"
+                      >
+                        过滤已呼客户
+                      </a-checkbox>
+                      <a-checkbox
+                        v-model="filteredFilters.lastFilter"
+                        @change="scheduleTabReload('filtered')"
+                      >
+                        客户信息去重
+                      </a-checkbox>
+                    </div>
+                  </div>
+
+                  <div v-if="tab.key === 'sms'" class="called-filters">
+                    <div class="cf-row">
+                      <div class="cf-search-group">
+                        <a-select
+                          v-model="smsFilters.searchType"
+                          :options="SMS_SEARCH_TYPES"
+                          size="small"
+                          class="cf-search-type"
+                          @change="onTabSearchTypeChange('sms')"
+                        />
+                        <a-input
+                          v-model="smsFilters.keyword"
+                          size="small"
+                          allow-clear
+                          :placeholder="smsKeywordPlaceholder"
+                          class="cf-search-input"
+                          @press-enter="searchTab('sms')"
+                          @clear="searchTab('sms')"
+                        />
+                        <a-button type="primary" size="small" @click="searchTab('sms')">
+                          查询
+                        </a-button>
+                      </div>
+                      <div class="cf-item">
+                        <span class="cf-label">短信模板</span>
+                        <a-select
+                          v-model="smsFilters.smsTemplateId"
+                          :options="smsTemplateOptions"
+                          allow-clear
+                          allow-search
+                          size="small"
+                          placeholder="全部"
+                          class="cf-select cf-select-wide"
+                          @change="scheduleTabReload('sms')"
+                        />
+                      </div>
+                      <div class="cf-item">
+                        <span class="cf-label">发送状态</span>
+                        <a-select
+                          v-model="smsFilters.sendStatus"
+                          :options="smsSendStatusOptions"
+                          allow-clear
+                          size="small"
+                          placeholder="全部"
+                          class="cf-select"
+                          @change="scheduleTabReload('sms')"
+                        />
+                      </div>
+                      <div class="cf-item">
+                        <span class="cf-label">接收状态</span>
+                        <a-select
+                          v-model="smsFilters.reportStatus"
+                          :options="smsReportStatusOptions"
+                          allow-clear
+                          size="small"
+                          placeholder="全部"
+                          class="cf-select"
+                          @change="scheduleTabReload('sms')"
+                        />
+                      </div>
+                    </div>
+                    <div class="cf-row">
+                      <div class="cf-item">
+                        <span class="cf-label">发送时间</span>
+                        <a-range-picker
+                          v-model="smsFilters.sendRange"
+                          size="small"
+                          show-time
+                          allow-clear
+                          format="YYYY-MM-DD HH:mm:ss"
+                          value-format="YYYY-MM-DD HH:mm:ss"
+                          class="cf-range"
+                          @change="scheduleTabReload('sms')"
+                        />
+                      </div>
+                      <div class="cf-actions">
+                        <a-button size="small" @click="resetSmsFilters(true)">重置</a-button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div v-if="tab.key === 'logs'" class="called-filters">
+                    <div class="cf-row">
+                      <div class="cf-item">
+                        <span class="cf-label">操作类型</span>
+                        <a-select
+                          v-model="logsFilters.operationType"
+                          :options="operationTypeOptions"
+                          allow-clear
+                          allow-search
+                          size="small"
+                          placeholder="请选择操作类型"
+                          class="cf-select cf-select-wide"
+                          @change="scheduleTabReload('logs')"
+                        />
+                      </div>
+                      <div class="cf-item">
+                        <span class="cf-label">执行者</span>
+                        <a-select
+                          v-model="logsFilters.createUserId"
+                          :options="logUserOptions"
+                          allow-clear
+                          allow-search
+                          size="small"
+                          placeholder="请选择执行者"
+                          class="cf-select"
+                          @change="scheduleTabReload('logs')"
+                        />
+                      </div>
+                      <div class="cf-item">
+                        <span class="cf-label">执行日期</span>
+                        <a-range-picker
+                          v-model="logsFilters.dateRange"
+                          size="small"
+                          show-time
+                          allow-clear
+                          format="YYYY-MM-DD HH:mm:ss"
+                          value-format="YYYY-MM-DD HH:mm:ss"
+                          class="cf-range"
+                          @change="scheduleTabReload('logs')"
+                        />
+                      </div>
+                      <div class="cf-actions">
+                        <a-button size="small" @click="resetLogsFilters(true)">重置</a-button>
+                      </div>
+                    </div>
+                  </div>
+
                   <div class="table-head">
                     <span class="muted">共 {{ tableState[tab.key].total }} 条</span>
                     <a-button
@@ -1518,6 +2431,90 @@ onMounted(() => {
 
 .table-panel {
   padding-top: 12px;
+}
+
+.called-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fafbfc;
+}
+
+.cf-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.cf-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cf-label {
+  flex: none;
+  color: var(--text-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.cf-search-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cf-search-type {
+  width: 108px;
+}
+
+.cf-search-input {
+  width: 170px;
+}
+
+.cf-select {
+  width: 160px;
+}
+
+.cf-select-wide {
+  width: 190px;
+}
+
+.cf-range {
+  width: 350px;
+}
+
+.cf-range-num {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cf-num {
+  width: 80px;
+}
+
+.cf-split,
+.cf-unit {
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.cf-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.cf-flags {
+  gap: 18px;
 }
 
 .table-head {

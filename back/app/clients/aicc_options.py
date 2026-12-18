@@ -164,6 +164,177 @@ def _paged_openapi_get(path: str, params: dict | None = None) -> list[dict]:
     return items
 
 
+def filter_reasons() -> list[dict]:
+    """过滤客户-过滤原因下拉。"""
+
+    def loader() -> list[dict]:
+        rows = tanyibot.get(
+            "/apiEngine/customEnum/getFilterType",
+            params={"systemType": "CALL_OUT"},
+        ) or []
+        if not isinstance(rows, list):
+            return []
+        return [
+            {
+                "value": str(row.get("name")),
+                "label": str(row.get("desc") or row.get("name") or ""),
+            }
+            for row in rows
+            if isinstance(row, dict) and row.get("name")
+        ]
+
+    return _options("aicc:opts:filter_reasons", loader)
+
+
+def operation_log_users() -> list[dict]:
+    """操作日志-执行者下拉。"""
+
+    def loader() -> list[dict]:
+        rows = tanyibot.get(
+            "/apiPlatform/user/listOrganizationManager",
+            params={"systemType": "CALL_OUT"},
+        ) or []
+        if not isinstance(rows, list):
+            return []
+        users: list[dict] = []
+        seen: set[int] = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            try:
+                user_id = int(row.get("userId"))
+            except (TypeError, ValueError):
+                continue
+            if user_id in seen:
+                continue
+            seen.add(user_id)
+            name = (
+                row.get("name")
+                or row.get("nickname")
+                or row.get("phoneNumber")
+                or f"用户-{user_id}"
+            )
+            users.append({"value": user_id, "label": str(name)})
+        return users
+
+    return _options("aicc:opts:operation_log_users", loader)
+
+
+def sms_filter_templates() -> list[dict]:
+    """短信明细-短信模板下拉（审核通过且未停用）。"""
+
+    def loader() -> list[dict]:
+        data = tanyibot.get(
+            "/apiEngine/smsTemplate/list",
+            params={
+                "status": "APPROVED",
+                "pageNum": 1,
+                "pageSize": 20,
+                "searchWords": "",
+                "filterDisabledTemplate": 1,
+                "systemType": "CALL_OUT",
+            },
+        ) or {}
+        rows = data.get("content") if isinstance(data, dict) else []
+        result: list[dict] = []
+        for row in rows or []:
+            if not isinstance(row, dict):
+                continue
+            raw_id = row.get("smsTemplateId")
+            try:
+                template_id = int(raw_id)
+            except (TypeError, ValueError):
+                continue
+            name = row.get("name") or row.get("templateName") or f"模板-{template_id}"
+            result.append({"value": template_id, "label": str(name)})
+        return result
+
+    return _options("aicc:opts:sms_filter_templates", loader)
+
+
+def redial_limit() -> int:
+    """已呼客户-自动重拨次数上限（0..N）。"""
+    try:
+        data, _hit = cache.get_or_load(
+            "aicc:opts:redial_limit",
+            lambda: tanyibot.get(
+                "/apiEngine/robotCallJob/getRedialLimit",
+                params={"systemType": "CALL_OUT"},
+            ),
+            OPTIONS_TTL,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("拉取自动重拨上限失败：%s", exc)
+        return 0
+    if isinstance(data, dict):
+        data = data.get("data")
+    try:
+        return max(0, int(data))
+    except (TypeError, ValueError):
+        return 0
+
+
+def add_wechat_accounts(job_id: int) -> list[dict]:
+    """未呼客户-加微账号下拉：按任务加微配置取可选项。"""
+    job_id = int(job_id)
+
+    def loader() -> list[dict]:
+        raw = tanyibot.get(
+            "/apiEngine/robotCallJob/getById",
+            params={"robotCallJobId": job_id, "systemType": "CALL_OUT"},
+        ) or {}
+        job = raw.get("robotCallJob") if isinstance(raw, dict) else None
+        if not isinstance(job, dict):
+            return []
+        if str(job.get("addFriendStatus") or "").upper() == "NOT_SEND":
+            return []
+        method = str(job.get("wechatCpAddFriend") or "").upper()
+        if method == "YIWISE_SCRM_AUTO":
+            data = tanyibot.get(
+                "/apiEngine/robotCallJob/scrmWechatList",
+                params={
+                    "searchWords": "",
+                    "addWechatType": job.get("addWechatType") or "",
+                },
+            ) or []
+            rows = data if isinstance(data, list) else (
+                data.get("data") if isinstance(data, dict) else []
+            )
+            result: list[dict] = []
+            for row in rows or []:
+                if not isinstance(row, dict):
+                    continue
+                value = row.get("wxworkUserId") or row.get("userId")
+                if not value:
+                    continue
+                name = str(row.get("userName") or "").strip()
+                phone = str(row.get("bindPhoneNumber") or "").strip()
+                label = f"{name} {phone}".strip() or str(value)
+                result.append({"value": str(value), "label": label})
+            return result
+        if method == "YIWISE_SCRM_MANUAL":
+            data = tanyibot.get(
+                "/apiEngine/robotCallJob/scrmManualWechatList",
+                params={"searchWords": ""},
+            ) or []
+            rows = data if isinstance(data, list) else (
+                data.get("data") if isinstance(data, dict) else []
+            )
+            result = []
+            for row in rows or []:
+                if not isinstance(row, dict):
+                    continue
+                value = row.get("wxworkUserId") or row.get("userId")
+                if not value:
+                    continue
+                label = str(row.get("userName") or "").strip() or str(value)
+                result.append({"value": str(value), "label": label})
+            return result
+        return []
+
+    return _options(f"aicc:opts:add_wechat_accounts:{job_id}", loader)
+
+
 def white_groups() -> list[dict]:
     """客户白名单组：已切 OpenAPI customerWhiteGroup 接口。"""
     return _options(

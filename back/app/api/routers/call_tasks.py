@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from app.clients import tanyibot, tanyibot_openapi
@@ -87,15 +87,44 @@ def get_task(task_id: int, refresh: bool = False) -> dict:
         raise _http_error(exc) from exc
 
 
+@router.get("/{task_id}/filter-options")
+def filter_options(task_id: int) -> dict:
+    try:
+        return call_task_service.filter_options(task_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _http_error(exc) from exc
+
+
 @router.get("/{task_id}/uncalled")
 def list_uncalled(
     task_id: int,
     page: int = 1,
     page_size: int = 20,
     refresh: bool = False,
+    called_phone_number: str = "",
+    customer_person_name: str = "",
+    task_status: str = "",
+    import_time_start: str = "",
+    import_time_end: str = "",
+    last_import_time_start: str = "",
+    last_import_time_end: str = "",
+    add_wechat_account_ids: list[str] | None = Query(default=None),
 ) -> dict:
     try:
-        return call_task_service.list_uncalled(task_id, page, page_size, refresh)
+        return call_task_service.list_uncalled(
+            task_id,
+            page,
+            page_size,
+            refresh,
+            called_phone_number=called_phone_number,
+            customer_person_name=customer_person_name,
+            task_status=task_status,
+            import_time_start=import_time_start,
+            import_time_end=import_time_end,
+            last_import_time_start=last_import_time_start,
+            last_import_time_end=last_import_time_end,
+            add_wechat_account_ids=add_wechat_account_ids,
+        )
     except Exception as exc:  # noqa: BLE001
         raise _http_error(exc) from exc
 
@@ -106,9 +135,52 @@ def list_called(
     page: int = 1,
     page_size: int = 20,
     refresh: bool = False,
+    called_phone_number: str = "",
+    call_record_id: str = "",
+    customer_person_name: str = "",
+    result_statuses: list[str] | None = Query(default=None),
+    intent_level_codes: list[int] | None = Query(default=None),
+    customer_concern: list[str] | None = Query(default=None),
+    redial_times: int | None = None,
+    import_time_start: str = "",
+    import_time_end: str = "",
+    earliest_creation_time: str = "",
+    latest_creation_time: str = "",
+    chat_duration_min: int | None = None,
+    chat_duration_max: int | None = None,
+    chat_round_min: int | None = None,
+    chat_round_max: int | None = None,
+    call_count_min: int | None = None,
+    call_count_max: int | None = None,
+    last_call_record: bool = True,
+    real_intent: bool = False,
 ) -> dict:
     try:
-        return call_task_service.list_called(task_id, page, page_size, refresh)
+        return call_task_service.list_called(
+            task_id,
+            page,
+            page_size,
+            refresh,
+            called_phone_number=called_phone_number,
+            call_record_id=call_record_id,
+            customer_person_name=customer_person_name,
+            result_statuses=result_statuses,
+            intent_level_codes=intent_level_codes,
+            customer_concern=customer_concern,
+            redial_times=redial_times,
+            import_time_start=import_time_start,
+            import_time_end=import_time_end,
+            earliest_creation_time=earliest_creation_time,
+            latest_creation_time=latest_creation_time,
+            chat_duration_min=chat_duration_min,
+            chat_duration_max=chat_duration_max,
+            chat_round_min=chat_round_min,
+            chat_round_max=chat_round_max,
+            call_count_min=call_count_min,
+            call_count_max=call_count_max,
+            last_call_record=last_call_record,
+            real_intent=real_intent,
+        )
     except Exception as exc:  # noqa: BLE001
         raise _http_error(exc) from exc
 
@@ -119,9 +191,32 @@ def list_filtered(
     page: int = 1,
     page_size: int = 20,
     refresh: bool = False,
+    called_phone_number: str = "",
+    customer_person_name: str = "",
+    filter_type_list: list[str] | None = Query(default=None),
+    earliest_creation_time: str = "",
+    latest_creation_time: str = "",
+    exclude_called: bool = True,
+    last_filter: bool = True,
+    called_min: int | None = None,
+    called_max: int | None = None,
 ) -> dict:
     try:
-        return call_task_service.list_filtered(task_id, page, page_size, refresh)
+        return call_task_service.list_filtered(
+            task_id,
+            page,
+            page_size,
+            refresh,
+            called_phone_number=called_phone_number,
+            customer_person_name=customer_person_name,
+            filter_type_list=filter_type_list,
+            earliest_creation_time=earliest_creation_time,
+            latest_creation_time=latest_creation_time,
+            exclude_called=exclude_called,
+            last_filter=last_filter,
+            called_min=called_min,
+            called_max=called_max,
+        )
     except Exception as exc:  # noqa: BLE001
         raise _http_error(exc) from exc
 
@@ -132,9 +227,28 @@ def list_sms(
     page: int = 1,
     page_size: int = 20,
     refresh: bool = False,
+    phone_number: str = "",
+    record_id: str = "",
+    sms_template_id: int | None = None,
+    send_status: str = "",
+    report_status: str = "",
+    send_start_time: str = "",
+    send_end_time: str = "",
 ) -> dict:
     try:
-        return call_task_service.list_sms(task_id, page, page_size, refresh)
+        return call_task_service.list_sms(
+            task_id,
+            page,
+            page_size,
+            refresh,
+            phone_number=phone_number,
+            record_id=record_id,
+            sms_template_id=sms_template_id,
+            send_status=send_status,
+            report_status=report_status,
+            send_start_time=send_start_time,
+            send_end_time=send_end_time,
+        )
     except Exception as exc:  # noqa: BLE001
         raise _http_error(exc) from exc
 
@@ -145,9 +259,22 @@ def list_logs(
     page: int = 1,
     page_size: int = 20,
     refresh: bool = False,
+    operation_type: str = "",
+    create_user_id: int | None = None,
+    start_date: str = "",
+    end_date: str = "",
 ) -> dict:
     try:
-        return call_task_service.list_logs(task_id, page, page_size, refresh)
+        return call_task_service.list_logs(
+            task_id,
+            page,
+            page_size,
+            refresh,
+            operation_type=operation_type,
+            create_user_id=create_user_id,
+            start_date=start_date,
+            end_date=end_date,
+        )
     except Exception as exc:  # noqa: BLE001
         raise _http_error(exc) from exc
 

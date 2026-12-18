@@ -108,3 +108,48 @@ CALL_STATUS_VALUES = ("ANSWERED", "NO_ANSWER", "INVALID", "REJECTED", "FAILED", 
 def normalize_call_status(raw: str) -> str:
     """把一知 resultStatus 归一为本地 call_status；未知值保留 UNKNOWN，原文另存 status_raw。"""
     return CALL_STATUS_MAP.get((raw or "").strip().upper(), "UNKNOWN")
+
+
+# 未呼客户-执行状态筛选项（一知 toBeCalledList 的 taskStatus）
+UNCALLED_TASK_STATUS_LABELS = {
+    "IN_PROCESS": "进行中",
+    "CAN_NOT_START": "不可运行",
+    "CAN_START": "可运行",
+}
+
+# 短信明细-发送状态（一知 messageSendStatusENUM）
+SMS_SEND_STATUS_LABELS = {
+    "SEND_SUCCESSFUL": "发送成功",
+    "SENDING": "发送中",
+    "SEND_FAILURE": "发送失败",
+    "SEND_WAIT": "待发送",
+    "SEND_DEBT": "余额不足",
+    "CALLBACK_SUCCESS": "回调成功",
+    "CALLBACK_RETRYING": "回调重试中",
+    "CALLBACK_FAIL": "回调失败",
+    "SUCCESS": "发送成功",
+    "FAIL": "发送失败",
+}
+
+# 短信明细-接收状态（一知 smsReceiveStatusENUM）
+SMS_REPORT_STATUS_LABELS = {
+    "SUCCESS": "成功",
+    "FAIL": "失败",
+    "TRANSIT": "接收中转",
+    "PENDING": "接收中",
+}
+
+# 操作日志-操作类型（一知 FILTER_LOG_TYPE_ENUM，键名按一知原样保留）
+LOG_OPERATION_TYPE_LABELS = {
+    "ROBOTCALLJOB_CREATE": "创建任务",
+    "ROBOTCALLJOB_UPDATE": "编辑任务",
+    "ROBOTCALLJOB_START": "开始任务",
+    "ROBOTCALLJOB_PAUSE": "暂停任务",
+    "ROBOTCALLJOB_TERMINATE": "终止任务",
+    "ROBOTCALLJOB_DEl_TASK": "删除未呼客户",
+    "ROBOTCALLJOB_IMPORT": "批量导入客户",
+    "ROBOTCALLJOB_ADD_ONE": "单个导入客户",
+    "WECHAT_VARIABLE_VALUE_REPLACE": "批量替换微信变量",
+    "ROBOTCALLJOB_DYNAMIC_ROBOT": "动态调整任务坐席数",
+    "CALLOUTJOB_RESEND_SMS": "补发短信",
+}

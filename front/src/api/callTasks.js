@@ -27,6 +27,12 @@ export function fetchCallTaskOptions() {
   }).then((res) => parseResponse(res, '任务选项加载失败'))
 }
 
+export function fetchCallTaskFilterOptions(taskId) {
+  return fetch(`/api/call-tasks/${taskId}/filter-options`, {
+    headers: { Accept: 'application/json' }
+  }).then((res) => parseResponse(res, '筛选选项加载失败'))
+}
+
 export function fetchCallTask(taskId, refresh = false) {
   const query = refresh ? '?refresh=1' : ''
   return fetch(`/api/call-tasks/${taskId}${query}`, {
@@ -135,6 +141,13 @@ function tabFetcher(path, fallback) {
     const query = new URLSearchParams()
     Object.entries(params).forEach(([key, value]) => {
       if (value === undefined || value === null || value === '') return
+      if (Array.isArray(value)) {
+        value.forEach((item) => {
+          if (item === undefined || item === null || item === '') return
+          query.append(key, String(item))
+        })
+        return
+      }
       query.set(key, String(value))
     })
     const suffix = query.toString() ? `?${query.toString()}` : ''
