@@ -111,8 +111,9 @@ def _chart_from_map(raw: dict, type_: int) -> list[dict]:
     chart_key = CHART_KEYS.get(type_, "answeredCallList")
     if not isinstance(raw, dict):
         return []
+    scale = 1000 if type_ == 2 else 1
     return [
-        {"date": day, "value": round(_sum_items(raw.get(day), chart_key), 2)}
+        {"date": day, "value": round(_sum_items(raw.get(day), chart_key) / scale, 2)}
         for day in sorted(raw.keys())
     ]
 
@@ -138,7 +139,7 @@ def _line_row(row: dict) -> dict:
         "bill_price": round(to_float(row.get("extensionFare")) / 1000, 4),
         "bill_count": to_int(row.get("billRingDuration")),
         "duration": round(to_float(row.get("billChatTimeList")), 2),
-        "cost": round(to_float(row.get("callCostList")), 2),
+        "cost": round(to_float(row.get("callCostList")) / 1000, 2),
     }
 
 
@@ -148,7 +149,7 @@ def _task_row(row: dict) -> dict:
         "task": row.get("taskName") or "-",
         "answered": to_int(row.get("answeredCall")),
         "duration": round(to_float(row.get("billChatTimeList")), 2),
-        "cost": round(to_float(row.get("callCostList")), 2),
+        "cost": round(to_float(row.get("callCostList")) / 1000, 2),
     }
 
 
@@ -205,7 +206,7 @@ def load_call_details(
     user_id: str,
     model: str,
 ) -> dict:
-    key = f"billing:details:{page}:{page_size}:{begin}:{end}:{phone}:{task_id}:{user_id}:{model}"
+    key = f"billing:details:v2:{page}:{page_size}:{begin}:{end}:{phone}:{task_id}:{user_id}:{model}"
     params = {
         "pageNum": page,
         "pageSize": page_size,
@@ -243,7 +244,7 @@ def load_call_details(
                 "chat_duration": to_int(row.get("chatDuration")),
                 "ring_duration": to_int(row.get("ringDuration")),
                 "bill_duration": round(to_float(row.get("billChatDuration")), 2),
-                "cost": round(to_float(row.get("callCost")), 2),
+                "cost": round(to_float(row.get("callCost")) / 1000, 2),
             }
         )
     return {"rows": rows, "total": to_int(data.get("totalElements"))}
